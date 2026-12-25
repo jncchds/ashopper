@@ -1,10 +1,11 @@
 name: Deploy UI
 
 # The UI ships independently of the API: its own image, its own Container App.
+# Manual only until Azure is set up (README, "Deploy to Azure"). Then uncomment push to deploy every change on main.
 on:
-  push:
-    branches: [main]
-    paths: [frontend/**, .github/workflows/deploy-ui.yml]
+  # push:
+  #   branches: [main]
+  #   paths: [frontend/**, .github/workflows/deploy-ui.yml]
   workflow_dispatch:
 
 concurrency:

@@ -105,11 +105,11 @@ az ad app federated-credential create --id <appId> --parameters '{"name":"gh-mai
 
 ### 3. First rollout
 
-1. Push to `main`. **Deploy API + collector** and **Deploy UI** build and push the images. Their Azure steps fail the first time because the infrastructure doesn't exist yet.
+1. Run **Deploy API + collector** and **Deploy UI** by hand (Actions tab). They build and push the images. Their Azure steps fail the first time because the infrastructure doesn't exist yet.
 2. Run **Deploy infrastructure**. It prints `uiUrl`.
 3. Re-run **Deploy API + collector**. This runs the migrate job, then rolls out the API.
 
-After that, every push to `main` deploys only the side that changed: `backend/**` or `frontend/**`.
+Both app deploys are manual for now. To deploy on every push to `main`, uncomment the `push` trigger in `deploy-api.yml` and `deploy-ui.yml`; each then deploys only when its side changed: `backend/**` or `frontend/**`.
 
 ## Price sources
 

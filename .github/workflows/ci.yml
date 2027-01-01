@@ -26,7 +26,7 @@ jobs:
       - run: dotnet build Ashopper.slnx -c Release
       - name: OpenAPI document is committed and current
         run: git diff --exit-code -- src/Ashopper.Api/openapi
-      # Integration tests start SQL Server via Testcontainers (Docker is available on the runner).
+      # Integration tests start PostgreSQL via Testcontainers (Docker is available on the runner).
       - run: dotnet test Ashopper.slnx -c Release --no-build
 
   frontend:

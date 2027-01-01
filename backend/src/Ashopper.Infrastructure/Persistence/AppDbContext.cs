@@ -95,6 +95,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.SourceKey).HasMaxLength(32);
             e.Property(x => x.ExternalId).HasMaxLength(200);
             e.Property(x => x.Url).HasMaxLength(2048);
+            e.Property(x => x.Seller).HasMaxLength(200);
             e.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<Shop>().WithMany().HasForeignKey(x => x.ShopId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -138,7 +139,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasKey(x => new { x.RequirementId, x.ProductId });
             e.HasIndex(x => x.ProductId);
             e.HasOne<Requirement>().WithMany().HasForeignKey(x => x.RequirementId).OnDelete(DeleteBehavior.Cascade);
-            // No cascade from Product: SQL Server rejects multiple cascade paths. Products are never hard-deleted.
+            // No cascade from Product: products are never hard-deleted.
             e.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.NoAction);
         });
 

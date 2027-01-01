@@ -1,0 +1,43 @@
+# Category sweep: prices without pasted links, on Docker + PostgreSQL (2027-01-01)
+
+## Context
+Tracked links (plan 03) need someone to paste a URL per product. The user asked for ways to get PC hardware prices
+without targeted URLs, and to run it on Docker + PostgreSQL for now. Shops' category pages list a page of products
+with prices and key specs per request, so reading them is cheaper for the shop than visiting every product page.
+
+## Probe results (2027-01-01, GPU category, honest User-Agent)
+| Shop | robots.txt | Result |
+|---|---|---|
+| x-kom.pl | category pages allowed | 30 per page; JSON state with price, stock, manufacturer code, specs |
+| morele.net | allowed | 30 per page; JSON list + HTML cards with specs, manufacturer code in the name |
+| mediamarkt.pl | allowed, including `?page=`; filters and sorting aren't | 12 per page; EAN, seller, a few specs |
+| proline.pl | allowed | prices in HTML only. Not built |
+| hotline.ua (UA) | allowed | price range across shops per product. Not built |
+| mediaexpert.pl, oleole.pl, komputronik.pl | allowed or not checked further | 403 + bot challenge: left alone |
+
+The shops' terms of service were not reviewed.
+
+## Decisions
+- **This relaxes plan 03's "no crawling" rule** to a fixed list of six category pages per shop (`ListingStore.Categories`)
+  and their pagination. No links are followed and no search or filter URLs are used. Everything else stays: honest
+  identity, robots.txt, ≥ 20 s + jitter per host shared with the link scraper, no retries, no way around challenges.
+- **One `IPriceSource` per shop** (`x-kom-listing`, `morele-listing`, `mediamarkt-listing`), off by default
+  (`Sources:Listings:Enabled`) and on in Docker Compose, once every 24 h. At the time of writing that is about
+  470 pages a day over the three shops; MediaMarkt, with 12 products per page, takes longest (about 1.5 h).
+- **Sources run in parallel, merging doesn't.** Discovery waits most of the time; catalog merging takes a lock so two
+  shops can't create the same product twice.
+- **Incomplete sweeps are normal.** A block or error ends the category with `DiscoveryIncompleteException`: prices read
+  so far are saved, and unseen offers are not marked as gone.
+- **Specs** come from the page (`ListingSpecs`), or from a CPU's model number for the socket. Unknown stays unknown.
+  Laptop RAM, UPS units and external drives are dropped.
+- **Merging** uses EAN, then manufacturer code, then brand + model, but never when both sides have different codes.
+- **Marketplace sellers** are stored in `Offer.Seller`. The shop is still the site where you'd buy.
+- **PostgreSQL replaces SQL Server** with one new initial migration. There is no data migration from an old local database.
+
+## Follow-ups
+- Azure: `infra/` still creates an Azure SQL database, which the app can no longer use. Pick a PostgreSQL host or bring
+  SQL Server back as a second provider before deploying.
+- Show `Offer.Seller` in the UI.
+- Bookmarklet for whole category pages (Media Expert, OleOle), then hotline.ua and proline.
+- MediaMarkt often leaves out wattage, sockets and manufacturer codes, so its products match fewer requirements and
+  rarely merge with other shops'. An open parts catalogue (BuildCores OpenDB, non-commercial licence) could fill gaps.

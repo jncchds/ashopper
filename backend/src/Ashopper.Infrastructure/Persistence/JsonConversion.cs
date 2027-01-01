@@ -23,7 +23,7 @@ public static class AshopperJson
 internal static class JsonConversionExtensions
 {
     /// <summary>
-    /// Stores the property as a JSON string column. Change tracking compares the serialized form,
+    /// Stores the property as a jsonb column. Change tracking compares the serialized form,
     /// so mutating a list/dictionary in place is detected.
     /// </summary>
     public static PropertyBuilder<T> HasJsonConversion<T>(this PropertyBuilder<T> property) where T : class
@@ -37,7 +37,7 @@ internal static class JsonConversionExtensions
                 v => Serialize(v),
                 s => JsonSerializer.Deserialize<T>(s, AshopperJson.Options)!,
                 comparer)
-            .HasColumnType("nvarchar(max)");
+            .HasColumnType("jsonb");
         return property;
     }
 

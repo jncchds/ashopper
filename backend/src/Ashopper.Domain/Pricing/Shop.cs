@@ -18,6 +18,8 @@ public sealed class Offer
     public required string SourceKey { get; init; }
     public required string ExternalId { get; init; }
     public required string Url { get; set; }
+    /// <summary>Marketplace seller behind the offer; null when the shop sells it itself.</summary>
+    public string? Seller { get; set; }
     public bool IsActive { get; set; } = true;
     public DateTimeOffset LastSeenAt { get; set; }
 }

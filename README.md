@@ -20,7 +20,7 @@ More screens are in [docs/screenshots](docs/screenshots): the lists overview, th
 | API | .NET 10 minimal APIs, EF Core 10, ASP.NET Core Identity, JWT access tokens and rotating refresh tokens |
 | Collector | .NET console app, run on a schedule; pluggable `IPriceSource` per market |
 | UI | React 19 + TypeScript + Vite, Tailwind v4, TanStack Query, React Router, Recharts, i18next (en/pl/uk), lucide icons, typed client generated from OpenAPI |
-| Data | SQL Server locally, Azure SQL Database (free offer) in the cloud |
+| Data | PostgreSQL 17 (Docker) |
 | Hosting | Azure Container Apps (UI nginx app, internal API app, collector and migrate jobs), images on GHCR, Bicep |
 
 See [docs/architecture.md](docs/architecture.md) for the design and how it scales.
@@ -32,14 +32,15 @@ Prerequisites: .NET 10 SDK, Node 22, Docker.
 **Option A: everything in containers.** Open http://localhost:8080 afterwards.
 
 ```bash
-docker compose --profile app up -d --build                    # sqlserver, migrate, api, ui (+ collector runs once)
-docker compose --profile app run --rm collector collect       # collect again later
+docker compose --profile app up -d --build                    # postgres, migrate, api, ui, sweeper, scraper
+docker compose logs -f sweeper                                # watch real prices arrive
+docker compose --profile demo run --rm demo-prices            # optional: made-up products with 180 days of history
 ```
 
 **Option B: database in Docker, code from your IDE.** Best for development.
 
 ```bash
-docker compose up -d sqlserver
+docker compose up -d postgres
 dotnet run --project backend/src/Ashopper.Collector -- migrate
 dotnet run --project backend/src/Ashopper.Collector -- collect --backfill-days 180   # fake source: 180 days of history
 dotnet run --project backend/src/Ashopper.Api                                         # http://localhost:5080
@@ -51,7 +52,7 @@ Register any email and password. Emails (confirmation, password reset) are writt
 ## Tests
 
 ```bash
-dotnet test backend/Ashopper.slnx      # unit tests + integration tests (needs Docker: SQL Server via Testcontainers)
+dotnet test backend/Ashopper.slnx      # unit tests + integration tests (needs Docker: PostgreSQL via Testcontainers)
 cd frontend && npm test                # vitest
 ```
 
@@ -75,6 +76,9 @@ dotnet ef migrations add <Name> -p backend/src/Ashopper.Infrastructure -s backen
 Migrations are applied by `Ashopper.Collector migrate`: on Azure as a one-off job per deploy, locally by the `migrate` compose service. In Development the API also migrates on startup.
 
 ## Deploy to Azure (free tier)
+
+> **Not usable right now.** The app moved to PostgreSQL, while `infra/` still creates an Azure SQL database. See the
+> follow-ups in [docs/plans/04-category-sweep.md](docs/plans/04-category-sweep.md).
 
 The free offers used:
 - **Container Apps:** a free monthly grant (180k vCPU-seconds, 2M requests), and every app scales to zero.
@@ -113,7 +117,11 @@ Both app deploys are manual for now. To deploy on every push to `main`, uncommen
 
 ## Price sources
 
-Only the **fake** source is implemented. It is deterministic, generates realistic waves and sales weeks, and covers PL and UA. Real ones need API access:
+- **Shop category pages (PL):** CPUs, motherboards, RAM, GPUs, SSDs and PSUs from x-kom, Morele and MediaMarkt, once a day
+  and politely. On in Docker Compose, off elsewhere (`Sources:Listings:Enabled`).
+- **Fake:** deterministic, with realistic waves and sales weeks, for PL and UA. For development and demos.
+
+Others need API access:
 
 - **Ceneo (PL):** Partner Program API, only for members of the Ceneo affiliate program. Apply first.
 - **Allegro (PL):** `GET /offers/listing` requires a verified application.

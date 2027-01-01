@@ -16,7 +16,7 @@ COPY src/ src/
 RUN dotnet publish src/Ashopper.Api -c Release -o /out/api --no-restore -p:OpenApiGenerateDocuments=false \
  && dotnet publish src/Ashopper.Collector -c Release -o /out/collector --no-restore
 
-# "chiseled-extra": distroless Ubuntu with ICU/tzdata (SqlClient needs globalization), runs as non-root.
+# "chiseled-extra": distroless Ubuntu with ICU/tzdata (Npgsql and money formats need globalization), runs as non-root.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS api
 WORKDIR /app
 COPY --from=build /out/api .

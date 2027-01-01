@@ -16,7 +16,8 @@ public sealed class CollectorRun
 /// <summary>The unit of collection work: one source × market × category. Small enough to queue and run in parallel.</summary>
 public sealed record CollectorWorkItem(string SourceKey, string MarketCode, string CategorySlug, int BackfillDays);
 
-public sealed record WorkItemResult(int Products, int Offers, int Observations);
+/// <param name="Failure">Why the item is only partly done; null when all went well.</param>
+public sealed record WorkItemResult(int Products, int Offers, int Observations, string? Failure = null);
 
 public sealed class CollectorOptions
 {

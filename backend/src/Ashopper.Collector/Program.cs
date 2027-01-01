@@ -1,4 +1,5 @@
-﻿using Ashopper.Infrastructure;
+﻿using System.Globalization;
+using Ashopper.Infrastructure;
 using Ashopper.Infrastructure.Collecting;
 using Ashopper.Infrastructure.Persistence;
 using Ashopper.Infrastructure.Scraping;
@@ -8,7 +9,8 @@ using Microsoft.Extensions.Hosting;
 
 // Run-once console app. On Azure it's a Container Apps Job: "migrate" once per deploy, "collect" on a cron.
 //
-//   collect [--source fake] [--source ceneo] [--backfill-days 180]
+//   collect [--source fake] [--source x-kom-listing] [--backfill-days 180] [--every-hours 24]
+//                                         --every-hours keeps running and repeats; a restart doesn't repeat early
 //   scrape [--watch] [--interval 60]      check tracked product pages that are due (the polite scraper)
 //   migrate
 var command = args.FirstOrDefault(a => !a.StartsWith("--")) ?? "collect";
@@ -38,10 +40,43 @@ switch (command)
             Sources = ReadAll(args, "--source"),
             BackfillDays = int.TryParse(ReadAll(args, "--backfill-days").LastOrDefault(), out var days) ? days : 0,
         };
-        await using (var scope = host.Services.CreateAsyncScope())
+        if (!double.TryParse(ReadAll(args, "--every-hours").LastOrDefault(), CultureInfo.InvariantCulture, out var everyHours))
         {
+            await using var scope = host.Services.CreateAsyncScope();
             var run = await scope.ServiceProvider.GetRequiredService<CollectorService>().RunAsync(options, cts.Token);
             return run.Succeeded ? 0 : 1;
+        }
+
+        var every = TimeSpan.FromHours(Math.Max(everyHours, 1));
+        try
+        {
+            while (true)
+            {
+                await using (var scope = host.Services.CreateAsyncScope())
+                {
+                    var collector = scope.ServiceProvider.GetRequiredService<CollectorService>();
+                    var wait = await collector.NextDueAsync(options, every, cts.Token) - DateTimeOffset.UtcNow;
+                    if (wait > TimeSpan.Zero)
+                    {
+                        Console.WriteLine($"Next collection in {wait:d\\.hh\\:mm\\:ss}.");
+                        await Task.Delay(wait, cts.Token);
+                    }
+                }
+                try
+                {
+                    await using var scope = host.Services.CreateAsyncScope();
+                    await scope.ServiceProvider.GetRequiredService<CollectorService>().RunAsync(options, cts.Token);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Console.Error.WriteLine($"Collection failed: {ex.Message}");
+                    await Task.Delay(TimeSpan.FromMinutes(30), cts.Token);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return 0;
         }
 
     case "scrape":

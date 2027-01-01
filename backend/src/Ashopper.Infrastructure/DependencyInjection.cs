@@ -8,9 +8,11 @@ using Ashopper.Infrastructure.Persistence;
 using Ashopper.Infrastructure.Queries;
 using Ashopper.Infrastructure.Sources;
 using Ashopper.Infrastructure.Sources.Fake;
+using Ashopper.Infrastructure.Sources.Listings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Ashopper.Infrastructure;
 
@@ -20,14 +22,14 @@ public static class DependencyInjection
     public static IServiceCollection AddAshopperData(this IServiceCollection services, IConfiguration config)
     {
         // Resolved lazily, so tooling that only builds the host (OpenAPI generation) needs no database.
-        services.AddDbContext<AppDbContext>(o => o.UseSqlServer(
+        services.AddDbContext<AppDbContext>(o => o.UseNpgsql(
             config.GetConnectionString("Sql") is { Length: > 0 } connectionString
                 ? connectionString
                 : throw new InvalidOperationException("Connection string 'Sql' is not configured (ConnectionStrings__Sql)."),
             sql =>
         {
-            // Azure SQL free tier auto-pauses; the first connection after a pause fails until it resumes (~1 min).
-            sql.EnableRetryOnFailure(maxRetryCount: 8, maxRetryDelay: TimeSpan.FromSeconds(15), errorNumbersToAdd: null);
+            // Rides out a database that is starting or restarting.
+            sql.EnableRetryOnFailure(maxRetryCount: 8, maxRetryDelay: TimeSpan.FromSeconds(15), errorCodesToAdd: null);
             sql.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
         }));
 
@@ -69,6 +71,16 @@ public static class DependencyInjection
     {
         if (config.GetValue("Sources:Fake:Enabled", true))
             services.AddSingleton<IPriceSource, FakePriceSource>();
+
+        // Category pages of shops. Needs AddAshopperScraper for the polite fetcher.
+        services.AddOptions<ListingOptions>().BindConfiguration(ListingOptions.Section);
+        if (config.GetValue($"{ListingOptions.Section}:Enabled", false))
+        {
+            foreach (var store in ListingStore.All.Where(s => config.GetValue($"{ScraperOptions.Section}:Stores:{s.Key}:Enabled", true)))
+                services.AddSingleton<IPriceSource>(sp => new ListingPriceSource(
+                    store, sp.GetRequiredService<PoliteFetcher>(), sp.GetRequiredService<IOptions<ListingOptions>>(),
+                    sp.GetRequiredService<ILogger<ListingPriceSource>>()));
+        }
         // Real sources (Ceneo, Allegro, ...) register here, each behind its own "Sources:<Name>:Enabled" flag,
         // with AddHttpClient(...).AddStandardResilienceHandler() for retries and rate limiting.
 

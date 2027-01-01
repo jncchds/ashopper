@@ -17,15 +17,27 @@ public sealed class CollectorService(
     TimeProvider time,
     ILogger<CollectorService> logger)
 {
+    /// <summary>When the next run is due if these sources run every <paramref name="interval"/>; survives restarts.</summary>
+    public async Task<DateTimeOffset> NextDueAsync(CollectorOptions options, TimeSpan interval, CancellationToken ct)
+    {
+        var key = SourcesKey(Select(options));
+        var last = await db.CollectorRuns.Where(r => r.Sources == key && r.FinishedAt != null).MaxAsync(r => (DateTimeOffset?)r.StartedAt, ct);
+        return last is { } at ? at + interval : time.GetUtcNow();
+    }
+
+    private List<IPriceSource> Select(CollectorOptions options) => sources
+        .Where(s => options.Sources.Count == 0 || options.Sources.Contains(s.Key, StringComparer.OrdinalIgnoreCase))
+        .ToList();
+
+    private static string SourcesKey(IEnumerable<IPriceSource> selected) => string.Join(",", selected.Select(s => s.Key));
+
     public async Task<CollectorRun> RunAsync(CollectorOptions options, CancellationToken ct)
     {
-        var selected = sources
-            .Where(s => options.Sources.Count == 0 || options.Sources.Contains(s.Key, StringComparer.OrdinalIgnoreCase))
-            .ToList();
+        var selected = Select(options);
         if (selected.Count == 0)
             throw new InvalidOperationException($"No price sources match '{string.Join(",", options.Sources)}'. Registered: {string.Join(",", sources.Select(s => s.Key))}.");
 
-        var run = new CollectorRun { StartedAt = time.GetUtcNow(), Sources = string.Join(",", selected.Select(s => s.Key)) };
+        var run = new CollectorRun { StartedAt = time.GetUtcNow(), Sources = SourcesKey(selected) };
         db.CollectorRuns.Add(run);
         await db.SaveChangesAsync(ct);
 
@@ -37,21 +49,30 @@ public sealed class CollectorService(
                 .Select(c => new CollectorWorkItem(s.Key, m, c, options.BackfillDays))))
             .ToList();
 
-        foreach (var item in work)
-        {
-            try
+        // Sources run side by side (shops read politely spend most of the time waiting); one source's items stay in order.
+        int done = 0, failed = 0, observations = 0;
+        await Parallel.ForEachAsync(work.GroupBy(w => w.SourceKey), new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+            async (sourceWork, token) =>
             {
-                var result = await dispatcher.DispatchAsync(item, ct);
-                run.Observations += result.Observations;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // One broken source/category must not stop the rest of the run.
-                run.FailedWorkItems++;
-                logger.LogError(ex, "Work item failed: {Item}", item);
-            }
-            run.WorkItems++;
-        }
+                foreach (var item in sourceWork)
+                {
+                    try
+                    {
+                        var result = await dispatcher.DispatchAsync(item, token);
+                        Interlocked.Add(ref observations, result.Observations);
+                        if (result.Failure is not null)
+                            Interlocked.Increment(ref failed);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // One broken source/category must not stop the rest of the run.
+                        Interlocked.Increment(ref failed);
+                        logger.LogError(ex, "Work item failed: {Item}", item);
+                    }
+                    Interlocked.Increment(ref done);
+                }
+            });
+        (run.WorkItems, run.FailedWorkItems, run.Observations) = (done, failed, observations);
 
         var matchCount = await matches.RebuildAllAsync(ct);
         logger.LogInformation("Rebuilt requirement matches: {Count}", matchCount);
@@ -59,7 +80,7 @@ public sealed class CollectorService(
         // The rebuilder clears the change tracker, so re-attach the run before updating it.
         db.CollectorRuns.Attach(run);
         run.FinishedAt = time.GetUtcNow();
-        run.Succeeded = run.FailedWorkItems < run.WorkItems || run.WorkItems == 0;
+        run.Succeeded = run.FailedWorkItems < run.WorkItems || run.WorkItems == 0 || run.Observations > 0;
         db.Entry(run).State = EntityState.Modified;
         await db.SaveChangesAsync(ct);
 

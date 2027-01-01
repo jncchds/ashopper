@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+using Ashopper.Domain.Pricing;
 using Ashopper.Infrastructure.Scraping;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -27,7 +28,8 @@ public sealed class ListingOptions
 /// a bot challenge.
 /// </summary>
 public sealed partial class ListingPriceSource(
-    ListingStore store, PoliteFetcher fetcher, IOptions<ListingOptions> options, ILogger<ListingPriceSource> logger) : IPriceSource
+    ListingStore store, PoliteFetcher fetcher, IOptions<ListingOptions> options,
+    IListingProgressStore progressStore, TimeProvider time, ILogger<ListingPriceSource> logger) : IPriceSource, IResumableSource
 {
     public string Key => store.SourceKey;
     public IReadOnlySet<string> Markets { get; } = new HashSet<string> { store.MarketCode };
@@ -35,19 +37,37 @@ public sealed partial class ListingPriceSource(
         .Where(c => options.Value.Categories.Count == 0 || options.Value.Categories.Contains(c))
         .ToHashSet();
 
+    public async Task<string?> GetUnfinishedCategoryAsync(CancellationToken ct) =>
+        store.Pace is null ? null : (await progressStore.GetAsync(Key, ct)).CategorySlug;
+
     public async IAsyncEnumerable<SourceProduct> DiscoverAsync(
         string marketCode, string categorySlug, [EnumeratorCancellation] CancellationToken ct)
     {
         var seen = new HashSet<string>();
         string? problem = null;
-        int pageCount = 1, lastPage = 1, errorsInARow = 0;
+        var pace = store.Pace;
+        var progress = pace is null ? null : await progressStore.GetAsync(Key, ct);
+        var firstPage = progress?.CategorySlug == categorySlug ? progress.NextPage : 1;
+        int pageCount = firstPage, lastPage = firstPage, errorsInARow = 0;
 
-        for (var page = 1; page <= lastPage; page++)
+        for (var page = firstPage; page <= lastPage; page++)
         {
+            if (progress is not null && progress.PagesUsed(time.GetUtcNow()) >= pace!.PagesPerDay)
+                throw new DiscoveryIncompleteException(
+                    $"Today's {pace.PagesPerDay} pages are used up; {categorySlug} continues at page {page} next time.", isFailure: false);
+
             var url = store.PageUrl(categorySlug, page);
-            var fetch = await fetcher.FetchAsync(url, ct);
+            var fetch = await fetcher.FetchAsync(url, ct, pace?.BetweenPages ?? default);
+            if (progress is not null && fetch.Kind is not (FetchKind.HostBackingOff or FetchKind.RobotsDisallowed))
+            {
+                progress.CountPage(time.GetUtcNow());
+                await progressStore.SaveAsync(progress, ct);
+            }
             if (fetch.Kind == FetchKind.NotFound && page > 1)
-                break; // the category shrank while we were reading it
+            {
+                await MoveToAsync(null, 1); // the category shrank since we last looked
+                break;
+            }
 
             ListingPage? listing = null;
             if (fetch.Kind == FetchKind.Ok)
@@ -65,7 +85,7 @@ public sealed partial class ListingPriceSource(
             {
                 // One bad page is skipped; a push-back, a bad first page or two bad pages in a row end the category.
                 errorsInARow++;
-                if (page == 1 || errorsInARow >= 2 || fetch.Kind is not (FetchKind.Ok or FetchKind.Error))
+                if (page == firstPage || errorsInARow >= 2 || fetch.Kind is not (FetchKind.Ok or FetchKind.Error))
                     break;
                 continue;
             }
@@ -76,6 +96,7 @@ public sealed partial class ListingPriceSource(
             if (listing.Items.All(i => seen.Contains(i.Id)))
             {
                 lastPage = page - 1; // the shop repeats itself instead of serving more pages
+                await MoveToAsync(null, 1);
                 break;
             }
             var kept = 0;
@@ -89,12 +110,27 @@ public sealed partial class ListingPriceSource(
             }
             logger.LogInformation("{Store} {Category} page {Page}/{Pages}: {Items} products, {Kept} kept",
                 store.Name, categorySlug, page, pageCount, listing.Items.Count, kept);
+
+            if (page < lastPage)
+                await MoveToAsync(categorySlug, page + 1);
+            else
+                await MoveToAsync(null, 1);
         }
 
         if (problem is not null)
             throw new DiscoveryIncompleteException(problem);
+        if (firstPage > 1)
+            throw new DiscoveryIncompleteException($"Read from page {firstPage}; the pages before it were read earlier.", isFailure: false);
         if (lastPage < pageCount)
             throw new DiscoveryIncompleteException($"Read {lastPage} of {pageCount} pages: limited by the shop or by Sources:Listings:MaxPagesPerCategory.", isFailure: false);
+
+        async Task MoveToAsync(string? category, int nextPage)
+        {
+            if (progress is null)
+                return;
+            (progress.CategorySlug, progress.NextPage) = (category, nextPage);
+            await progressStore.SaveAsync(progress, ct);
+        }
     }
 
     private ListingPage? TryParse(string html, string categorySlug, Uri url)
@@ -118,7 +154,8 @@ public sealed partial class ListingPriceSource(
         Ean: item.Ean is { Length: >= 8 and <= 14 } ean ? ean : null,
         Mpn: item.Mpn is { Length: <= 100 } mpn ? mpn : null,
         attributes,
-        [new SourceOffer(item.Id, store.Name, store.Domain, item.Url, decimal.Round(item.Price, 2), "PLN", item.InStock, item.Seller)]);
+        [new SourceOffer(item.Id, store.Name, store.Domain, item.Url, decimal.Round(item.Price, 2), "PLN", item.InStock, item.Seller,
+            store.Pace?.PriceDays ?? Offer.DefaultPriceDays)]);
 
     /// <summary>The name without the category word, brand and bracketed manufacturer code.</summary>
     public static string ModelName(ListingItem item)

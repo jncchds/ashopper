@@ -31,6 +31,8 @@ public abstract class ListingStore
     public abstract string Name { get; }
     public abstract string Domain { get; }
     public virtual string MarketCode => "PL";
+    /// <summary>Set for a shop that pushes back on a full daily sweep; null = everything, every run.</summary>
+    public virtual ListingPace? Pace => null;
 
     /// <summary>Canonical category slug → the shop's category id or path.</summary>
     public abstract IReadOnlyDictionary<string, string> Categories { get; }
@@ -81,6 +83,12 @@ public sealed partial class XKomListing : ListingStore
     public override string Key => "x-kom";
     public override string Name => "x-kom";
     public override string Domain => "x-kom.pl";
+
+    /// <summary>
+    /// It served a bot challenge after 11 pages in a few minutes. Its 110 pages take about 18 days this way; 3 spare days
+    /// for prices cover a block or downtime.
+    /// </summary>
+    public override ListingPace? Pace { get; } = new(PagesPerDay: 6, BetweenPages: TimeSpan.FromMinutes(3), PriceDays: 21);
 
     public override IReadOnlyDictionary<string, string> Categories { get; } = new Dictionary<string, string>
     {

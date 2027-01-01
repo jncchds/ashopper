@@ -132,7 +132,8 @@ public class ListingTests
     {
         var fetcher = new PoliteFetcher(new HttpClient(shop), new InMemoryHostStateStore(TimeProvider.System),
             Options.Create(new ScraperOptions { MinDelaySeconds = 0, JitterSeconds = 0 }), TimeProvider.System, NullLogger<PoliteFetcher>.Instance);
-        var source = new ListingPriceSource(new MoreleListing(), fetcher, Options.Create(new ListingOptions { MaxPagesPerCategory = maxPages }), NullLogger<ListingPriceSource>.Instance);
+        var source = new ListingPriceSource(new MoreleListing(), fetcher, Options.Create(new ListingOptions { MaxPagesPerCategory = maxPages }),
+            new MemoryProgress(), TimeProvider.System, NullLogger<ListingPriceSource>.Instance);
         var products = new List<SourceProduct>();
         try
         {
@@ -144,6 +145,102 @@ public class ListingTests
         {
             return (products, ex);
         }
+    }
+
+    private sealed class MemoryProgress : IListingProgressStore
+    {
+        public ListingProgress Saved { get; private set; } = new() { SourceKey = "slow-listing" };
+        public Task<ListingProgress> GetAsync(string sourceKey, CancellationToken ct) => Task.FromResult(Copy(Saved));
+        public Task SaveAsync(ListingProgress p, CancellationToken ct)
+        {
+            Saved = Copy(p);
+            return Task.CompletedTask;
+        }
+        private static ListingProgress Copy(ListingProgress p) => new()
+        {
+            SourceKey = p.SourceKey, CategorySlug = p.CategorySlug, NextPage = p.NextPage, WindowStart = p.WindowStart, PagesInWindow = p.PagesInWindow,
+        };
+    }
+
+    /// <summary>A shop with five pages per category that may be read two pages a day.</summary>
+    private sealed class SlowStore : ListingStore
+    {
+        public override string Key => "slow";
+        public override string Name => "Slow";
+        public override string Domain => "slow.test";
+        public override ListingPace? Pace { get; } = new(2, TimeSpan.Zero, 21);
+        public override IReadOnlyDictionary<string, string> Categories { get; } = new Dictionary<string, string> { ["pc-cpu"] = "cpu", ["pc-gpu"] = "gpu" };
+        public override Uri PageUrl(string categorySlug, int page) => new($"https://slow.test/{categorySlug}/{page}");
+        public override ListingPage Parse(string html, string categorySlug) => new(html == "" ? [] : [Item(html + " RTX 5070") with { Id = html }], 5);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public async Task Paced_shop_is_read_a_few_pages_a_day_and_continues_where_it_stopped()
+    {
+        var blocked = false;
+        var read = new List<string>();
+        var shop = new Shop(u => blocked ? (HttpStatusCode.TooManyRequests, "") : (HttpStatusCode.OK, u.AbsolutePath));
+        var clock = new Clock();
+        var progress = new MemoryProgress();
+        var fetcher = new PoliteFetcher(new HttpClient(shop), new InMemoryHostStateStore(clock),
+            Options.Create(new ScraperOptions { MinDelaySeconds = 0, JitterSeconds = 0, RateLimitBackoffHours = 1 }), clock, NullLogger<PoliteFetcher>.Instance);
+
+        // A new source every time: nothing may depend on what the process remembers.
+        async Task<DiscoveryIncompleteException?> Run(string category)
+        {
+            shop.Pages.Clear();
+            var source = new ListingPriceSource(new SlowStore(), fetcher, Options.Create(new ListingOptions()), progress, clock, NullLogger<ListingPriceSource>.Instance);
+            try
+            {
+                await foreach (var p in source.DiscoverAsync("PL", category, CancellationToken.None))
+                {
+                    Assert.Equal(21, p.Offers.Single().PriceDays);
+                    read.Add(p.ExternalId);
+                }
+                return null;
+            }
+            catch (DiscoveryIncompleteException ex)
+            {
+                return ex;
+            }
+        }
+
+        Assert.False((await Run("pc-cpu"))!.IsFailure);
+        Assert.Equal(["/pc-cpu/1", "/pc-cpu/2"], shop.Pages);
+        Assert.Equal(("pc-cpu", 3), (progress.Saved.CategorySlug!, progress.Saved.NextPage));
+
+        // Same day, e.g. after a restart: nothing is sent and the place is kept.
+        await Run("pc-cpu");
+        await Run("pc-gpu");
+        Assert.Empty(shop.Pages);
+        Assert.Equal("pc-cpu", progress.Saved.CategorySlug);
+
+        // A block keeps the place too.
+        clock.Now += TimeSpan.FromHours(24);
+        blocked = true;
+        Assert.True((await Run("pc-cpu"))!.IsFailure);
+        Assert.Equal(3, progress.Saved.NextPage);
+
+        clock.Now += TimeSpan.FromHours(24);
+        blocked = false;
+        await Run("pc-cpu");
+        Assert.Equal(["/pc-cpu/3", "/pc-cpu/4"], shop.Pages);
+
+        // The pass ends, and the rest of the day's pages go to the next category. The early pages aren't reported as gone.
+        clock.Now += TimeSpan.FromHours(24);
+        Assert.False((await Run("pc-cpu"))!.IsFailure);
+        Assert.Equal(["/pc-cpu/5"], shop.Pages);
+        Assert.Null(progress.Saved.CategorySlug);
+        await Run("pc-gpu");
+        Assert.Equal(["/pc-gpu/1"], shop.Pages);
+        Assert.Equal(("pc-gpu", 2), (progress.Saved.CategorySlug!, progress.Saved.NextPage));
+        Assert.Equal(["/pc-cpu/1", "/pc-cpu/2", "/pc-cpu/3", "/pc-cpu/4", "/pc-cpu/5", "/pc-gpu/1"], read);
     }
 
     private static readonly string MorelePage = StructuredDataTests.Fixture("listing-morele-gpu.html");

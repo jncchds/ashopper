@@ -57,10 +57,17 @@ public sealed class CollectorService(
                 .ToListAsync(ct))
             .ToDictionary(x => (x.SourceKey, x.Slug), x => x.At);
 
+        // A source that stopped halfway through a category finishes it before anything else.
+        var unfinished = new HashSet<(string, string)>();
+        foreach (var source in selected)
+            if (source is IResumableSource resumable && await resumable.GetUnfinishedCategoryAsync(ct) is { } slug)
+                unfinished.Add((source.Key, slug));
+
         var work = selected
             .SelectMany(s => s.Markets.Intersect(markets).SelectMany(m => s.CategorySlugs.Intersect(categories)
                 .Select(c => new CollectorWorkItem(s.Key, m, c, options.BackfillDays))))
-            .OrderBy(w => lastSeen.GetValueOrDefault((w.SourceKey, w.CategorySlug), DateTimeOffset.MinValue))
+            .OrderByDescending(w => unfinished.Contains((w.SourceKey, w.CategorySlug)))
+            .ThenBy(w => lastSeen.GetValueOrDefault((w.SourceKey, w.CategorySlug), DateTimeOffset.MinValue))
             .ToList();
 
         // Sources run side by side (shops read politely spend most of the time waiting); one source's items stay in order.

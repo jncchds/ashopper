@@ -23,6 +23,13 @@ public interface IPriceSource
     IAsyncEnumerable<SourceProduct> DiscoverAsync(string marketCode, string categorySlug, CancellationToken ct);
 }
 
+/// <summary>Optional: a source that spreads one pass over several runs.</summary>
+public interface IResumableSource
+{
+    /// <summary>The category it stopped in, which the next run should start with; null when there is none.</summary>
+    Task<string?> GetUnfinishedCategoryAsync(CancellationToken ct);
+}
+
 /// <summary>Optional: a source that can also return past prices (used to backfill new offers).</summary>
 public interface IHistoricalPriceSource
 {
@@ -51,6 +58,7 @@ public sealed record SourceProduct(
 
 /// <param name="ShopDomain">Host name used to identify the shop across sources.</param>
 /// <param name="Seller">The marketplace seller, when the shop itself isn't the seller.</param>
+/// <param name="PriceDays">See <see cref="Ashopper.Domain.Pricing.Offer.PriceDays"/>.</param>
 public sealed record SourceOffer(
     string ExternalId,
     string ShopName,
@@ -59,6 +67,7 @@ public sealed record SourceOffer(
     decimal Price,
     string Currency,
     bool InStock,
-    string? Seller = null);
+    string? Seller = null,
+    int PriceDays = Ashopper.Domain.Pricing.Offer.DefaultPriceDays);
 
 public sealed record SourcePricePoint(DateTimeOffset ObservedAt, decimal Price, string Currency, bool InStock);

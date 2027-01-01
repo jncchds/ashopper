@@ -68,6 +68,9 @@ arrive without pasted links. Reasoning and limits are in `docs/plans/04-category
   in the API, as the Docker image does). The pause is counted from the end of the last finished `CollectorRun`, so a
   restart doesn't sweep again early and a 24 h block is over by then. Categories not seen for longest go first.
   `Sources:Listings:Categories` and `MaxPagesPerCategory` narrow it; `Scraper:Stores:<key>:Enabled=false` turns a shop off.
+- **A shop that pushes back** gets a `ListingStore.Pace` (x-kom: 6 pages a day, 3 minutes apart). `ListingProgress` keeps
+  its place and daily budget in the database, and the half-read category goes first in the next run. Its offers carry a
+  longer `Offer.PriceDays`: how long a reading counts as the current price (2 days for everything else).
 - **When a shop changes its layout** the log says "No products found on …"; save the new page, trim it into
   `tests/.../Fixtures/listing-*.html` and fix the parser.
 

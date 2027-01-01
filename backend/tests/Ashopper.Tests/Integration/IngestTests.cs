@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using Ashopper.Api.Endpoints;
 using Ashopper.Infrastructure.Collecting;
 using Ashopper.Infrastructure.Persistence;
 using Ashopper.Infrastructure.Sources;
@@ -99,6 +101,62 @@ public class IngestTests(ApiFactory api)
 
         var due = await collector.NextDueAsync(new CollectorOptions(), TimeSpan.FromHours(24), CancellationToken.None);
         Assert.Equal(run.FinishedAt!.Value.AddHours(24), due, TimeSpan.FromMilliseconds(1));
+    }
+
+    private sealed class HalfReadSource : IPriceSource, IResumableSource
+    {
+        public string Key => "ingest-f";
+        public IReadOnlySet<string> Markets { get; } = new HashSet<string> { "PL" };
+        public IReadOnlySet<string> CategorySlugs { get; } = new HashSet<string> { "pc-ram", "pc-ssd" };
+        public IAsyncEnumerable<SourceProduct> DiscoverAsync(string market, string category, CancellationToken ct) => AsyncEnumerable.Empty<SourceProduct>();
+        public Task<string?> GetUnfinishedCategoryAsync(CancellationToken ct) => Task.FromResult<string?>("pc-ram");
+    }
+
+    [Fact]
+    public async Task Half_read_category_goes_before_the_ones_not_seen_for_longer()
+    {
+        await Ingest(new StubSource("ingest-f", [Product("f1", "Polowa", "Item", "PO-0001", 100)]), "pc-ram");
+
+        await using var scope = api.Services.CreateAsyncScope();
+        var dispatcher = new RecordingDispatcher();
+        var collector = new CollectorService(scope.ServiceProvider.GetRequiredService<AppDbContext>(), [new HalfReadSource()], dispatcher,
+            scope.ServiceProvider.GetRequiredService<MatchRebuilder>(), api.Time, NullLogger<CollectorService>.Instance);
+        await collector.RunAsync(new CollectorOptions(), CancellationToken.None);
+
+        Assert.Equal(["pc-ram", "pc-ssd"], dispatcher.Categories);
+    }
+
+    [Fact]
+    public async Task Price_from_a_slowly_read_shop_counts_for_longer()
+    {
+        SourceProduct slow = Product("g1", "Wolny", "Slow", "WO-0001", 100), normal = Product("g2", "Wolny", "Normal", "WO-0002", 90);
+        slow = slow with { Offers = [slow.Offers[0] with { PriceDays = 21 }] };
+        await Ingest(new StubSource("ingest-g", [slow, normal]));
+        // Both were read ten days ago.
+        await Query(db => db.Database.ExecuteSqlAsync($"""
+            UPDATE "DailyPrices" SET "Day" = "Day" - 10 WHERE "OfferId" IN (SELECT "Id" FROM "Offers" WHERE "SourceKey" = 'ingest-g')
+            """));
+
+        var products = await Query(db => db.Products.Where(p => p.Brand == "Wolny").OrderByDescending(p => p.Model).ToListAsync());
+        var (client, _) = await api.SignUpAsync();
+        var created = await client.PostAsJsonAsync("/api/lists", new CreateListRequest("Slow shop", "PL", null), AshopperJson.Options);
+        var list = (await created.Content.ReadFromJsonAsync<ListDto>(AshopperJson.Options))!;
+        foreach (var p in products)
+            (await client.PostAsJsonAsync($"/api/lists/{list.Id}/requirements",
+                new RequirementRequest(p.Model, p.CategoryId, 1, [], p.Id), AshopperJson.Options)).EnsureSuccessStatusCode();
+
+        // In the list: only the slow shop's price still counts.
+        var today = DateOnly.FromDateTime(api.Time.GetUtcNow().UtcDateTime);
+        var history = (await client.GetFromJsonAsync<HistoryDto>(
+            $"/api/lists/{list.Id}/history?from={today:yyyy-MM-dd}&to={today:yyyy-MM-dd}", AshopperJson.Options))!;
+        Assert.Equal((100m, false), (history.Points.Single().Total, history.Points.Single().Complete));
+
+        // And in the product search.
+        var shop = await Query(db => db.Shops.SingleAsync(s => s.Domain == "ingest.test"));
+        var response = await client.PostAsJsonAsync("/api/products/search",
+            new ProductSearchRequest(products[0].CategoryId, "PL", null, [shop.Id], 200), AshopperJson.Options);
+        var found = (await response.Content.ReadFromJsonAsync<ProductSearchResult>(AshopperJson.Options))!.Items;
+        Assert.Equal([100m, null], products.Select(p => found.Single(i => i.Id == p.Id).LowestPrice));
     }
 
     [Fact]

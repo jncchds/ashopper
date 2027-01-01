@@ -35,7 +35,8 @@ The shops' terms of service were not reviewed.
 - **PostgreSQL replaces SQL Server** with one new initial migration. There is no data migration from an old local database.
 
 - **One Docker image** (`jncchds/ashopper`, root `Dockerfile`), asked for after the first version had three: the API serves
-  the UI, migrates and runs collection in the background. Published to Docker Hub from `main`. Without nginx in front it
+  the UI, migrates and runs collection in the background. Published to Docker Hub from `main`; tests, image and
+  description are independent jobs. Without nginx in front it
   ignores `X-Forwarded-*`, or anyone could dodge the login rate limit. The separate images stay for the Azure setup.
 
 ## First live run (2027-01-01)
@@ -46,9 +47,14 @@ Because of it, the next run starts with the categories missed last time, and the
 MediaMarkt serves at most 30 pages (360 products) per category and then repeats page 1, whatever its page count says. The
 sweep stops there, so about half of its RAM and a part of its motherboards, PSUs and SSDs are not covered.
 
+## x-kom, slower (2027-01-02)
+Its six categories have 110 pages. They are now read 6 a day, 3 minutes apart, one category after the other, which takes
+about 18 days. Its prices count for 21 days instead of 2, otherwise they would be missing from list totals most of the time.
+The cost: a list can show an x-kom price that is up to three weeks old, and an item that sold out since.
+
 ## Follow-ups
 - MediaMarkt: add sub-categories, if it has them, to get past 30 pages.
-- x-kom: decide between a slower pace with fewer pages per day, tracked links only, or asking for a feed.
+- x-kom: if it blocks the slow pace too, drop its sweep and keep tracked links, or ask for a feed.
 - Azure: `infra/` still creates an Azure SQL database, which the app can no longer use. Pick a PostgreSQL host or bring
   SQL Server back as a second provider before deploying.
 - Show `Offer.Seller` in the UI.

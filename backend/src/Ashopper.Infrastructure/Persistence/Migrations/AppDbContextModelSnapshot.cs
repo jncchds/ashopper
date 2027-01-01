@@ -304,6 +304,11 @@ namespace Ashopper.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("PriceDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
                     b.Property<Guid>("ProductId")
                         .HasColumnType("uuid");
 
@@ -670,6 +675,30 @@ namespace Ashopper.Infrastructure.Persistence.Migrations
                     b.HasIndex("TrackedUrlId");
 
                     b.ToTable("TrackedUrlSubscriptions");
+                });
+
+            modelBuilder.Entity("Ashopper.Infrastructure.Sources.Listings.ListingProgress", b =>
+                {
+                    b.Property<string>("SourceKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("CategorySlug")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("NextPage")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PagesInWindow")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("WindowStart")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("SourceKey");
+
+                    b.ToTable("ListingProgress");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>

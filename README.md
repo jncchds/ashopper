@@ -92,8 +92,8 @@ Migrations are applied by `Ashopper.Collector migrate`: on Azure as a one-off jo
 
 ## Releases
 
-`docker-publish.yml` tests, builds and pushes the image on every push to `main`, and fills in the Docker Hub page from
-this README. To release a new version, raise `VERSION`. It needs the repository secrets `DOCKERHUB_USERNAME` and
+On every push to `main`, `docker-publish.yml` runs the tests, pushes the image, and fills in the Docker Hub page from this
+README. The three jobs are independent: failing tests don't hold back the image, so merge only with a green CI. To release a new version, raise `VERSION`. It needs the repository secrets `DOCKERHUB_USERNAME` and
 `DOCKERHUB_TOKEN` (scope "Read, Write, Delete").
 
 ## Deploy to Azure (free tier)
@@ -138,8 +138,8 @@ Both app deploys are manual for now. To deploy on every push to `main`, uncommen
 
 ## Price sources
 
-- **Shop category pages (PL):** CPUs, motherboards, RAM, GPUs, SSDs and PSUs from x-kom, Morele and MediaMarkt, once a day
-  and politely. On in Docker Compose, off elsewhere (`Sources:Listings:Enabled`).
+- **Shop category pages (PL):** CPUs, motherboards, RAM, GPUs, SSDs and PSUs from Morele and MediaMarkt once a day, and from
+  x-kom a few pages a day (it blocks faster readers), so an x-kom price can be up to three weeks old. On in Docker Compose, off elsewhere (`Sources:Listings:Enabled`).
 - **Fake:** deterministic, with realistic waves and sales weeks, for PL and UA. For development and demos.
 
 Others need API access:

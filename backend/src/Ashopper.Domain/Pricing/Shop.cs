@@ -12,6 +12,8 @@ public sealed class Shop
 /// <summary>A product sold by a shop, as reported by one price source.</summary>
 public sealed class Offer
 {
+    public const int DefaultPriceDays = 2;
+
     public Guid Id { get; init; } = Guid.CreateVersion7();
     public Guid ProductId { get; set; }
     public Guid ShopId { get; set; }
@@ -22,6 +24,8 @@ public sealed class Offer
     public string? Seller { get; set; }
     public bool IsActive { get; set; } = true;
     public DateTimeOffset LastSeenAt { get; set; }
+    /// <summary>For how many days a reading counts as the current price. Longer for shops that are read slowly.</summary>
+    public int PriceDays { get; set; } = DefaultPriceDays;
 }
 
 /// <summary>One price reading. Append-only.</summary>

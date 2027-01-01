@@ -111,6 +111,7 @@ public sealed class CatalogIngestor(
                 offer.ProductId = product.Id;
                 offer.IsActive = true;
                 offer.LastSeenAt = now;
+                offer.PriceDays = so.PriceDays;
 
                 db.PriceObservations.Add(new PriceObservation
                 {

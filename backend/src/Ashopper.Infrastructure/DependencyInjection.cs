@@ -77,9 +77,11 @@ public static class DependencyInjection
         services.AddOptions<ListingOptions>().BindConfiguration(ListingOptions.Section);
         if (config.GetValue($"{ListingOptions.Section}:Enabled", false))
         {
+            services.TryAddSingleton<IListingProgressStore, DbListingProgressStore>();
             foreach (var store in ListingStore.All.Where(s => config.GetValue($"{ScraperOptions.Section}:Stores:{s.Key}:Enabled", true)))
                 services.AddSingleton<IPriceSource>(sp => new ListingPriceSource(
                     store, sp.GetRequiredService<PoliteFetcher>(), sp.GetRequiredService<IOptions<ListingOptions>>(),
+                    sp.GetRequiredService<IListingProgressStore>(), sp.GetRequiredService<TimeProvider>(),
                     sp.GetRequiredService<ILogger<ListingPriceSource>>()));
         }
         // Real sources (Ceneo, Allegro, ...) register here, each behind its own "Sources:<Name>:Enabled" flag,

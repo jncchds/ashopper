@@ -1,5 +1,7 @@
 # ashopper
 
+<!-- dockerhub:github-link -->
+
 Track what a **set of loosely specified things** costs over time, so you know when it's a good moment to buy.
 
 You don't track a product. You track a requirement, like "any 2×16 GB DDR5 kit with CL ≤ 30" or "any AM5 motherboard with Wi-Fi". ashopper finds every product that matches, takes the cheapest in-stock offer each day, and charts the total for the whole list. It works for a PC build, or for furnishing a flat ("any No Frost fridge ≥ 300 l").
@@ -24,6 +26,19 @@ More screens are in [docs/screenshots](docs/screenshots): the lists overview, th
 | Hosting | Azure Container Apps (UI nginx app, internal API app, collector and migrate jobs), images on GHCR, Bicep |
 
 See [docs/architecture.md](docs/architecture.md) for the design and how it scales.
+
+## Run from Docker Hub
+
+Three images, for amd64 and arm64: `jncchds/ashopper-api`, `jncchds/ashopper-collector` and `jncchds/ashopper-ui`.
+They run together with PostgreSQL from one compose file:
+
+```bash
+curl -O https://raw.githubusercontent.com/jncchds/ashopper/main/docker-compose.hub.yml
+printf 'DB_PASSWORD=%s\nJWT_SIGNING_KEY=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -base64 48 | tr -d '\n')" > .env
+docker compose -f docker-compose.hub.yml up -d        # http://localhost:8080
+```
+
+The first price sweep starts right away and takes up to two hours; products show up category by category.
 
 ## Run locally
 
@@ -74,6 +89,12 @@ dotnet ef migrations add <Name> -p backend/src/Ashopper.Infrastructure -s backen
 ```
 
 Migrations are applied by `Ashopper.Collector migrate`: on Azure as a one-off job per deploy, locally by the `migrate` compose service. In Development the API also migrates on startup.
+
+## Releases
+
+`docker-publish.yml` tests, builds and pushes the images on every push to `main`, and fills in the Docker Hub pages from
+this README. To release a new version, raise `VERSION`. It needs the repository secrets `DOCKERHUB_USERNAME` and
+`DOCKERHUB_TOKEN` (scope "Read, Write, Delete").
 
 ## Deploy to Azure (free tier)
 

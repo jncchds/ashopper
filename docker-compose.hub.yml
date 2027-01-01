@@ -1,0 +1,83 @@
+# Runs the published images from Docker Hub; no source code needed.
+#
+#   printf 'DB_PASSWORD=%s\nJWT_SIGNING_KEY=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -base64 48 | tr -d '\n')" > .env
+#   docker compose -f docker-compose.hub.yml up -d      # then open http://localhost:8080
+#
+# Optional in .env: PUBLIC_URL (used in emailed links), UI_PORT, ASHOPPER_VERSION, SCRAPER_USER_AGENT (name a way to
+# reach you), COOKIE_SECURE=true when it is served over https.
+
+name: ashopper-hub
+
+x-sql: &sql "Host=postgres;Database=ashopper;Username=ashopper;Password=${DB_PASSWORD:?set DB_PASSWORD in .env}"
+x-agent: &agent "${SCRAPER_USER_AGENT:-AshopperBot/0.1 (personal price tracker; self-hosted)}"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ashopper
+      POSTGRES_USER: ashopper
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ashopper", "-d", "ashopper"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    image: jncchds/ashopper-collector:${ASHOPPER_VERSION:-latest}
+    command: ["migrate"]
+    environment:
+      ConnectionStrings__Sql: *sql
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # Reads shops' PC-component categories once a day.
+  sweeper:
+    image: jncchds/ashopper-collector:${ASHOPPER_VERSION:-latest}
+    command: ["collect", "--every-hours", "24"]
+    environment:
+      ConnectionStrings__Sql: *sql
+      Sources__Fake__Enabled: "false"
+      Sources__Listings__Enabled: "true"
+      Scraper__UserAgent: *agent
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Checks links added on the Tracked links page.
+  scraper:
+    image: jncchds/ashopper-collector:${ASHOPPER_VERSION:-latest}
+    command: ["scrape", "--watch", "--interval", "60"]
+    environment:
+      ConnectionStrings__Sql: *sql
+      Scraper__UserAgent: *agent
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  api:
+    image: jncchds/ashopper-api:${ASHOPPER_VERSION:-latest}
+    environment:
+      ConnectionStrings__Sql: *sql
+      Auth__PublicUrl: ${PUBLIC_URL:-http://localhost:8080}
+      Auth__Jwt__RefreshCookieSecure: ${COOKIE_SECURE:-false}
+      Auth__Jwt__ActiveKeyId: main
+      Auth__Jwt__SigningKeys__0__Id: main
+      Auth__Jwt__SigningKeys__0__Key: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  ui:
+    image: jncchds/ashopper-ui:${ASHOPPER_VERSION:-latest}
+    environment:
+      API_UPSTREAM: http://api:8080
+    ports: ["${UI_PORT:-8080}:8080"]
+    restart: unless-stopped
+    depends_on: [api]
+
+volumes:
+  pgdata:

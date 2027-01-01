@@ -29,8 +29,8 @@ See [docs/architecture.md](docs/architecture.md) for the design and how it scale
 
 ## Run from Docker Hub
 
-Three images, for amd64 and arm64: `jncchds/ashopper-api`, `jncchds/ashopper-collector` and `jncchds/ashopper-ui`.
-They run together with PostgreSQL from one compose file:
+One image, [`jncchds/ashopper`](https://hub.docker.com/r/jncchds/ashopper), for amd64 and arm64. It serves the UI and the API,
+migrates the database and collects prices; all it needs is PostgreSQL:
 
 ```bash
 curl -O https://raw.githubusercontent.com/jncchds/ashopper/main/docker-compose.hub.yml
@@ -47,9 +47,9 @@ Prerequisites: .NET 10 SDK, Node 22, Docker.
 **Option A: everything in containers.** Open http://localhost:8080 afterwards.
 
 ```bash
-docker compose --profile app up -d --build                    # postgres, migrate, api, ui, sweeper, scraper
-docker compose logs -f sweeper                                # watch real prices arrive
-docker compose --profile demo run --rm demo-prices            # optional: made-up products with 180 days of history
+docker compose --profile app up -d --build                    # postgres + the app
+docker compose logs -f app                                    # watch real prices arrive
+DEMO_PRICES=true docker compose --profile app up -d           # optional: adds made-up products with 180 days of history
 ```
 
 **Option B: database in Docker, code from your IDE.** Best for development.
@@ -92,7 +92,7 @@ Migrations are applied by `Ashopper.Collector migrate`: on Azure as a one-off jo
 
 ## Releases
 
-`docker-publish.yml` tests, builds and pushes the images on every push to `main`, and fills in the Docker Hub pages from
+`docker-publish.yml` tests, builds and pushes the image on every push to `main`, and fills in the Docker Hub page from
 this README. To release a new version, raise `VERSION`. It needs the repository secrets `DOCKERHUB_USERNAME` and
 `DOCKERHUB_TOKEN` (scope "Read, Write, Delete").
 

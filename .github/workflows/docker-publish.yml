@@ -1,7 +1,7 @@
-name: Publish Docker images
+name: Publish Docker image
 
-# Tests, then builds ashopper-api, ashopper-collector and ashopper-ui for amd64 and arm64, pushes them to Docker Hub
-# and fills in each repository's description from README.md.
+# Tests, then builds the all-in-one image for amd64 and arm64, pushes it to Docker Hub and fills in the repository's
+# description from README.md.
 # The version is in the VERSION file. "latest" follows main; a v* tag must match VERSION.
 on:
   push:
@@ -33,22 +33,6 @@ jobs:
   publish:
     needs: test
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: ashopper-api
-            context: backend
-            target: api
-            description: "ashopper API: tracks what a set of loosely specified things costs over time"
-          - image: ashopper-collector
-            context: backend
-            target: collector
-            description: "ashopper collector: database migrations and price collection from shops"
-          - image: ashopper-ui
-            context: frontend
-            target: ''
-            description: "ashopper web UI: nginx with the app and a proxy to the API"
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -66,7 +50,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.image }}
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/ashopper
           tags: |
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
             type=raw,value=${{ steps.version.outputs.value }},enable=${{ github.ref == 'refs/heads/main' || github.ref_type == 'tag' }}
@@ -77,14 +61,13 @@ jobs:
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
-          context: ${{ matrix.context }}
-          target: ${{ matrix.target }}
+          context: .
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       # README.md with its links pointing to GitHub, cut to Docker Hub's size limit.
       - name: Prepare Docker Hub description
@@ -98,6 +81,6 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.image }}
-          short-description: ${{ matrix.description }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/ashopper
+          short-description: "Self-hosted price tracker: what a list of loosely specified things costs over time"
           readme-filepath: ${{ runner.temp }}/dockerhub-readme.md

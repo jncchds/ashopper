@@ -18,6 +18,8 @@ var builder = WebApplication.CreateBuilder(args);
 var services = builder.Services;
 
 services.AddAshopperData(builder.Configuration);
+services.AddAshopperWorkers(builder.Configuration); // all-in-one image only
+services.AddSpaHosting();
 services.ConfigureHttpJsonOptions(o => AshopperJson.Configure(o.SerializerOptions));
 services.AddProblemDetails();
 services.AddOpenApi(o => o.AddSchemaTransformer((schema, _, _) =>
@@ -88,7 +90,9 @@ services.AddRateLimiter(o =>
 });
 services.AddOutputCache(o => o.AddPolicy(HttpCaching.CatalogPolicy, new PublicCatalogCachePolicy()));
 
-// The API is only reachable through the UI's nginx proxy (internal ingress), which sets X-Forwarded-*.
+// Behind the UI's nginx (or another proxy) X-Forwarded-* names the real client. Reachable directly, as in the
+// all-in-one image, those headers would let anyone pick their own address and dodge the rate limits.
+var behindProxy = builder.Configuration.GetValue("Http:BehindProxy", true);
 services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -98,9 +102,14 @@ services.Configure<ForwardedHeadersOptions>(o =>
 
 var app = builder.Build();
 
-app.UseForwardedHeaders();
+if (behindProxy)
+    app.UseForwardedHeaders();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+var hasSpa = app.HasSpa();
+if (hasSpa)
+    app.UseSpaFiles();
+app.UseRouting(); // explicit, after the files: an endpoint matched earlier (the /assets fallback) would hide them
 
 if (app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
     await DatabaseMigrator.MigrateAndSeedAsync(app.Services);
@@ -120,6 +129,8 @@ app.MapCatalogEndpoints();
 app.MapListEndpoints();
 app.MapDiscountEndpoints();
 app.MapTrackingEndpoints();
+if (hasSpa)
+    app.MapSpaFallback();
 
 app.Run();
 

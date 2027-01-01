@@ -1,18 +1,15 @@
 # Local environment (PostgreSQL + real prices from shops' category pages).
 #   docker compose up -d postgres             # just the database, run API/UI from your IDE
 #   docker compose --profile app up --build   # everything in containers, open http://localhost:8080
-#   docker compose --profile demo run --rm demo-prices   # optional: made-up products with 180 days of history
 #
-# "sweeper" reads the PC-component categories of x-kom, Morele and MediaMarkt once a day; the first sweep starts right
-# away and takes up to two hours, with categories showing up as they finish. "scraper" checks links added on the
-# Tracked links page. Both obey robots.txt and share one request budget per shop.
+# One container serves the UI and API, and collects prices: PC-component categories of x-kom, Morele and MediaMarkt once a
+# day (the first sweep starts right away and takes up to two hours, categories show up as they finish), and links added on
+# the Tracked links page. It obeys robots.txt and keeps one request budget per shop.
 # Ports can be moved to run a second stack: UI_PORT=8090 DB_PORT=5433.
 #
 # Dev-only secrets below (database password, JWT key).
 
 name: ashopper
-
-x-sql: &sql "Host=postgres;Database=ashopper;Username=ashopper;Password=ashopper_dev"
 
 services:
   postgres:
@@ -30,73 +27,26 @@ services:
       timeout: 3s
       retries: 30
 
-  migrate:
+  app:
     profiles: [app]
-    build: { context: backend, target: collector }
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-collector
-    command: ["migrate"]
+    build: .
+    image: jncchds/ashopper:dev
     environment:
-      ConnectionStrings__Sql: *sql
-    depends_on:
-      postgres: { condition: service_healthy }
-
-  sweeper:
-    profiles: [app]
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-collector
-    command: ["collect", "--every-hours", "24"]
-    environment:
-      ConnectionStrings__Sql: *sql
-      Sources__Fake__Enabled: "false"
-      Sources__Listings__Enabled: "true"
-      # Name a way to reach you; shops see this in their logs.
-      Scraper__UserAgent: &agent "${SCRAPER_USER_AGENT:-AshopperBot/0.1 (personal price tracker; local dev)}"
-    restart: unless-stopped
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-
-  demo-prices:
-    profiles: [demo]
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-collector
-    command: ["collect", "--source", "fake", "--backfill-days", "180"]
-    environment:
-      ConnectionStrings__Sql: *sql
-    depends_on:
-      postgres: { condition: service_healthy }
-
-  scraper:
-    profiles: [app]
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-collector
-    command: ["scrape", "--watch", "--interval", "60"]
-    environment:
-      ConnectionStrings__Sql: *sql
-      Scraper__UserAgent: *agent
-    restart: unless-stopped
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-
-  api:
-    profiles: [app]
-    build: { context: backend, target: api }
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-api
-    environment:
-      ConnectionStrings__Sql: *sql
+      ConnectionStrings__Sql: "Host=postgres;Database=ashopper;Username=ashopper;Password=ashopper_dev"
       Auth__PublicUrl: http://localhost:8080
       Auth__Jwt__RefreshCookieSecure: "false"
       Auth__Jwt__ActiveKeyId: dev
       Auth__Jwt__SigningKeys__0__Id: dev
       Auth__Jwt__SigningKeys__0__Key: ZGV2LW9ubHktc2lnbmluZy1rZXktZG8tbm90LXVzZS1pbi1wcm9kdWN0aW9uIQ==
-    # No published port: like on Azure, the API is only reachable through the UI's proxy.
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-
-  ui:
-    profiles: [app]
-    build: { context: frontend }
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-ui
-    environment:
-      API_UPSTREAM: http://api:8080
+      # Name a way to reach you; shops see this in their logs.
+      Scraper__UserAgent: ${SCRAPER_USER_AGENT:-AshopperBot/0.1 (personal price tracker; local dev)}
+      # DEMO_PRICES=true adds made-up products with 180 days of history.
+      Sources__Fake__Enabled: ${DEMO_PRICES:-false}
+      Workers__BackfillDays: 180
     ports: ["${UI_PORT:-8080}:8080"]
-    depends_on: [api]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
 
 volumes:
   pgdata:

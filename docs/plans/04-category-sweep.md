@@ -34,6 +34,10 @@ The shops' terms of service were not reviewed.
 - **Marketplace sellers** are stored in `Offer.Seller`. The shop is still the site where you'd buy.
 - **PostgreSQL replaces SQL Server** with one new initial migration. There is no data migration from an old local database.
 
+- **One Docker image** (`jncchds/ashopper`, root `Dockerfile`), asked for after the first version had three: the API serves
+  the UI, migrates and runs collection in the background. Published to Docker Hub from `main`. Without nginx in front it
+  ignores `X-Forwarded-*`, or anyone could dodge the login rate limit. The separate images stay for the Azure setup.
+
 ## First live run (2027-01-01)
 x-kom answered with a bot challenge (403) after 11 category pages at the 20-30 s pace (after about 8 manual probe pages the
 same day), so its host is backed off for 24 h, which also pauses tracked x-kom links. Nothing tries to get past that.

@@ -8,6 +8,7 @@
 ## Layout
 - `backend/`: .NET 10 (`Ashopper.slnx`). Domain, Infrastructure (EF Core on PostgreSQL, price sources, collector pipeline), Api, Collector, and tests.
 - `frontend/`: React + TS + Vite. Its own nginx image.
+- `Dockerfile`: the all-in-one image published to Docker Hub (API + UI + background collection). `VERSION` is its version.
 - `infra/`: Bicep for Azure Container Apps and Azure SQL (free offer). Outdated: the app now needs PostgreSQL (`docs/plans/04-category-sweep.md`).
 - `.github/workflows/`: CI plus independent API and UI deploys.
 

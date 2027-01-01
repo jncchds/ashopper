@@ -13,6 +13,13 @@ migrate   (Container Apps Job, per deploy) ┘
 > **Database:** PostgreSQL (Docker) since plan 04. The Azure parts of this document and `infra/` still describe Azure SQL
 > and can't be deployed until a PostgreSQL host is chosen.
 
+## One container or several
+
+- **All-in-one (Docker, Docker Hub):** the root `Dockerfile`. The API serves the UI from `wwwroot` (`SpaHosting`), migrates
+  on start, and runs the collector and the link scraper as background services (`Workers:Enabled`). Run one instance.
+  It ignores `X-Forwarded-*` unless `Http:BehindProxy` is set.
+- **Separate images (the diagram above, Azure):** `backend/Dockerfile` and `frontend/Dockerfile`, with nginx in front.
+
 ## Projects
 
 | Project | Responsibility |
@@ -57,8 +64,8 @@ arrive without pasted links. Reasoning and limits are in `docs/plans/04-category
 
 - `ListingStore`: one shop's category list, page URLs and page parser. `ListingSpecs`: Polish spec names and titles →
   attribute keys. `ListingPriceSource`: paging, through `PoliteFetcher` only.
-- **Running:** `Ashopper.Collector collect --every-hours 24` with `Sources:Listings:Enabled=true` (the Compose service
-  `sweeper`). The pause is counted from the end of the last finished `CollectorRun`, so a
+- **Running:** `Ashopper.Collector collect --every-hours 24` with `Sources:Listings:Enabled=true` (or `Workers:Enabled`
+  in the API, as the Docker image does). The pause is counted from the end of the last finished `CollectorRun`, so a
   restart doesn't sweep again early and a 24 h block is over by then. Categories not seen for longest go first.
   `Sources:Listings:Categories` and `MaxPagesPerCategory` narrow it; `Scraper:Stores:<key>:Enabled=false` turns a shop off.
 - **When a shop changes its layout** the log says "No products found on …"; save the new page, trim it into

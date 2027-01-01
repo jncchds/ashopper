@@ -63,6 +63,7 @@ public static class DependencyInjection
         // No resilience handler on purpose: retries would multiply requests to shops. Failed pages wait for a later run.
         services.TryAddSingleton<IHostStateStore, DbHostStateStore>();
         services.AddTransient<ScrapeService>();
+        services.AddTransient<RepeatingScraper>();
         return services;
     }
 
@@ -87,6 +88,19 @@ public static class DependencyInjection
         services.AddScoped<CatalogIngestor>();
         services.AddScoped<CollectorService>();
         services.AddSingleton<IWorkDispatcher, InProcessWorkDispatcher>();
+        services.AddSingleton<RepeatingCollector>();
+        return services;
+    }
+
+    /// <summary>Collector and scraper as background services of this process, when "Workers:Enabled" is set.</summary>
+    public static IServiceCollection AddAshopperWorkers(this IServiceCollection services, IConfiguration config)
+    {
+        if (!config.GetValue($"{WorkerOptions.Section}:Enabled", false))
+            return services;
+        services.AddOptions<WorkerOptions>().BindConfiguration(WorkerOptions.Section);
+        services.AddAshopperCollector(config).AddAshopperScraper();
+        services.AddHostedService<CollectWorker>();
+        services.AddHostedService<ScrapeWorker>();
         return services;
     }
 }

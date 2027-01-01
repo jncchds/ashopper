@@ -47,66 +47,33 @@ switch (command)
             return run.Succeeded ? 0 : 1;
         }
 
-        var every = TimeSpan.FromHours(Math.Max(everyHours, 1));
         try
         {
-            while (true)
-            {
-                await using (var scope = host.Services.CreateAsyncScope())
-                {
-                    var collector = scope.ServiceProvider.GetRequiredService<CollectorService>();
-                    var wait = await collector.NextDueAsync(options, every, cts.Token) - DateTimeOffset.UtcNow;
-                    if (wait > TimeSpan.Zero)
-                    {
-                        Console.WriteLine($"Next collection in {wait:d\\.hh\\:mm\\:ss}.");
-                        await Task.Delay(wait, cts.Token);
-                    }
-                }
-                try
-                {
-                    await using var scope = host.Services.CreateAsyncScope();
-                    await scope.ServiceProvider.GetRequiredService<CollectorService>().RunAsync(options, cts.Token);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    Console.Error.WriteLine($"Collection failed: {ex.Message}");
-                    await Task.Delay(TimeSpan.FromMinutes(30), cts.Token);
-                }
-            }
+            await host.Services.GetRequiredService<RepeatingCollector>().RunAsync(options, TimeSpan.FromHours(Math.Max(everyHours, 1)), cts.Token);
         }
         catch (OperationCanceledException)
         {
-            return 0;
+            // Ctrl+C
         }
+        return 0;
 
     case "scrape":
         // --watch keeps looking for due pages, so locally a newly added link gets its first price within a minute.
         // Without it: one pass, which suits a cron job.
-        var watch = args.Contains("--watch");
-        var interval = TimeSpan.FromSeconds(int.TryParse(ReadAll(args, "--interval").LastOrDefault(), out var seconds) ? Math.Max(seconds, 10) : 60);
-        var scraper = host.Services.GetRequiredService<ScrapeService>();
-        do
+        if (!args.Contains("--watch"))
         {
-            try
-            {
-                await scraper.RunAsync(cts.Token);
-            }
-            catch (Exception ex) when (watch && ex is not OperationCanceledException)
-            {
-                Console.Error.WriteLine($"Scrape pass failed: {ex.Message}");
-            }
-            if (!watch)
-                break;
-            try
-            {
-                await Task.Delay(interval, cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+            await host.Services.GetRequiredService<ScrapeService>().RunAsync(cts.Token);
+            return 0;
         }
-        while (!cts.IsCancellationRequested);
+        var interval = int.TryParse(ReadAll(args, "--interval").LastOrDefault(), out var seconds) ? Math.Max(seconds, 10) : 60;
+        try
+        {
+            await host.Services.GetRequiredService<RepeatingScraper>().RunAsync(TimeSpan.FromSeconds(interval), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ctrl+C
+        }
         return 0;
 
     default:

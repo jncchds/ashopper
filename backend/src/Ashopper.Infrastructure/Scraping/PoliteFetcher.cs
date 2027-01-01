@@ -41,7 +41,8 @@ public sealed class PoliteFetcher(
 
     private ScraperOptions Options => options.Value;
 
-    public async Task<FetchResult> FetchAsync(Uri url, CancellationToken ct)
+    /// <param name="gapAfter">Keeps the host free of requests for at least this long afterwards, when more than the usual spacing.</param>
+    public async Task<FetchResult> FetchAsync(Uri url, CancellationToken ct, TimeSpan gapAfter = default)
     {
         var state = await hosts.GetAsync(url.Host, ct);
         if (state.BlockedUntil > time.GetUtcNow())
@@ -53,7 +54,7 @@ public sealed class PoliteFetcher(
         if (!robots.IsAllowed(url.PathAndQuery))
             return new FetchResult(FetchKind.RobotsDisallowed, null, "robots.txt disallows this path for our user agent.");
 
-        if (!await WaitTurnAsync(url.Host, robots.CrawlDelay, ct))
+        if (!await WaitTurnAsync(url.Host, robots.CrawlDelay > gapAfter ? robots.CrawlDelay : gapAfter, ct))
             return new FetchResult(FetchKind.HostBackingOff, null, "Another scraper process holds this host's slot; will retry later.");
 
         try

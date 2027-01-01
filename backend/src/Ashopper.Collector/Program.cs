@@ -1,4 +1,5 @@
-﻿using Ashopper.Infrastructure;
+﻿using System.Globalization;
+using Ashopper.Infrastructure;
 using Ashopper.Infrastructure.Collecting;
 using Ashopper.Infrastructure.Persistence;
 using Ashopper.Infrastructure.Scraping;
@@ -8,7 +9,8 @@ using Microsoft.Extensions.Hosting;
 
 // Run-once console app. On Azure it's a Container Apps Job: "migrate" once per deploy, "collect" on a cron.
 //
-//   collect [--source fake] [--source ceneo] [--backfill-days 180]
+//   collect [--source fake] [--source x-kom-listing] [--backfill-days 180] [--every-hours 24]
+//                                         --every-hours keeps running and repeats; a restart doesn't repeat early
 //   scrape [--watch] [--interval 60]      check tracked product pages that are due (the polite scraper)
 //   migrate
 var command = args.FirstOrDefault(a => !a.StartsWith("--")) ?? "collect";
@@ -38,40 +40,40 @@ switch (command)
             Sources = ReadAll(args, "--source"),
             BackfillDays = int.TryParse(ReadAll(args, "--backfill-days").LastOrDefault(), out var days) ? days : 0,
         };
-        await using (var scope = host.Services.CreateAsyncScope())
+        if (!double.TryParse(ReadAll(args, "--every-hours").LastOrDefault(), CultureInfo.InvariantCulture, out var everyHours))
         {
+            await using var scope = host.Services.CreateAsyncScope();
             var run = await scope.ServiceProvider.GetRequiredService<CollectorService>().RunAsync(options, cts.Token);
             return run.Succeeded ? 0 : 1;
         }
 
+        try
+        {
+            await host.Services.GetRequiredService<RepeatingCollector>().RunAsync(options, TimeSpan.FromHours(Math.Max(everyHours, 1)), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ctrl+C
+        }
+        return 0;
+
     case "scrape":
         // --watch keeps looking for due pages, so locally a newly added link gets its first price within a minute.
         // Without it: one pass, which suits a cron job.
-        var watch = args.Contains("--watch");
-        var interval = TimeSpan.FromSeconds(int.TryParse(ReadAll(args, "--interval").LastOrDefault(), out var seconds) ? Math.Max(seconds, 10) : 60);
-        var scraper = host.Services.GetRequiredService<ScrapeService>();
-        do
+        if (!args.Contains("--watch"))
         {
-            try
-            {
-                await scraper.RunAsync(cts.Token);
-            }
-            catch (Exception ex) when (watch && ex is not OperationCanceledException)
-            {
-                Console.Error.WriteLine($"Scrape pass failed: {ex.Message}");
-            }
-            if (!watch)
-                break;
-            try
-            {
-                await Task.Delay(interval, cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+            await host.Services.GetRequiredService<ScrapeService>().RunAsync(cts.Token);
+            return 0;
         }
-        while (!cts.IsCancellationRequested);
+        var interval = int.TryParse(ReadAll(args, "--interval").LastOrDefault(), out var seconds) ? Math.Max(seconds, 10) : 60;
+        try
+        {
+            await host.Services.GetRequiredService<RepeatingScraper>().RunAsync(TimeSpan.FromSeconds(interval), cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ctrl+C
+        }
         return 0;
 
     default:

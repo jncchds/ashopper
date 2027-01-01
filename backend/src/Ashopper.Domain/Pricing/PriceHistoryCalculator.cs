@@ -3,7 +3,12 @@ namespace Ashopper.Domain.Pricing;
 public sealed record RequirementQuantity(Guid RequirementId, int Quantity);
 
 /// <summary>The lowest price of one offer on one day, for an offer that matches the requirement.</summary>
-public sealed record OfferDayPrice(Guid RequirementId, Guid OfferId, Guid ShopId, DateOnly Day, decimal Price, bool InStock);
+/// <param name="PriceDays">
+/// If the offer has no reading on a day, this one is reused for up to this many days, so a missed collector run or a shop
+/// that is read slowly doesn't punch a hole in the chart.
+/// </param>
+public sealed record OfferDayPrice(
+    Guid RequirementId, Guid OfferId, Guid ShopId, DateOnly Day, decimal Price, bool InStock, int PriceDays = Offer.DefaultPriceDays);
 
 /// <summary>Cheapest choice for one requirement on one day. Prices are null when nothing matched.</summary>
 public sealed record RequirementDayPrice(Guid RequirementId, decimal? UnitPrice, decimal? LinePrice, Guid? OfferId, Guid? ShopId);
@@ -18,17 +23,12 @@ public static class PriceHistoryCalculator
     /// For each day in [from, to]: the cheapest in-stock offer per requirement (after the user's shop
     /// discounts) times quantity, and the list total.
     /// </summary>
-    /// <param name="carryForwardDays">
-    /// If an offer has no reading on a day, reuse its reading from up to this many days earlier,
-    /// so one missed collector run doesn't punch a hole in the chart.
-    /// </param>
     public static IReadOnlyList<HistoryPoint> Calculate(
         IReadOnlyList<RequirementQuantity> requirements,
         IEnumerable<OfferDayPrice> prices,
         IReadOnlyDictionary<Guid, decimal> discountPercentByShop,
         DateOnly from,
-        DateOnly to,
-        int carryForwardDays = 2)
+        DateOnly to)
     {
         // requirement → offer → day → price. Out-of-stock readings are kept: they must override older
         // in-stock readings during carry-forward, not be skipped over.
@@ -54,7 +54,7 @@ public static class PriceHistoryCalculator
                 {
                     foreach (var offerDays in offers)
                     {
-                        if (FindReading(offerDays, day, carryForwardDays) is not { InStock: true } reading)
+                        if (FindReading(offerDays, day) is not { InStock: true } reading)
                             continue;
                         var effective = Discount.Apply(reading.Price, discountPercentByShop.GetValueOrDefault(reading.ShopId));
                         if (best is null || effective < bestPrice)
@@ -84,9 +84,10 @@ public static class PriceHistoryCalculator
         return points;
     }
 
-    private static OfferDayPrice? FindReading(Dictionary<DateOnly, OfferDayPrice> days, DateOnly day, int carryForwardDays)
+    private static OfferDayPrice? FindReading(Dictionary<DateOnly, OfferDayPrice> days, DateOnly day)
     {
-        for (var back = 0; back <= carryForwardDays; back++)
+        var priceDays = days.Values.Max(r => r.PriceDays);
+        for (var back = 0; back <= priceDays; back++)
         {
             if (days.TryGetValue(day.AddDays(-back), out var reading))
                 return reading;

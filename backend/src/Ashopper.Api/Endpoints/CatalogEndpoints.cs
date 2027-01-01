@@ -74,14 +74,14 @@ public static class CatalogEndpoints
             .Where(p => SpecMatcher.Matches(p.Attributes, constraints))
             .ToList();
         var ids = matched.Select(p => p.Id).ToList();
-        var since = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-2);
+        var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
         var shopIds = req.ShopIds ?? [];
 
         var priceQuery =
             from o in db.Offers
             join s in db.Shops on o.ShopId equals s.Id
             join d in db.DailyPrices on o.Id equals d.OfferId
-            where ids.Contains(o.ProductId) && s.MarketCode == req.MarketCode && d.Day >= since
+            where ids.Contains(o.ProductId) && s.MarketCode == req.MarketCode && d.Day.AddDays(o.PriceDays) >= today
             select new { o.ProductId, o.ShopId, OfferId = o.Id, d.Day, d.MinPrice, d.InStock };
         if (shopIds.Count > 0)
             priceQuery = priceQuery.Where(x => shopIds.Contains(x.ShopId));

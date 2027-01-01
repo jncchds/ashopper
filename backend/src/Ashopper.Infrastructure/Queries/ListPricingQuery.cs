@@ -12,15 +12,13 @@ public sealed record BestOffer(
 /// <summary>Price history and current best offers for a shopping list, honoring allowed shops and user discounts.</summary>
 public sealed class ListPricingQuery(AppDbContext db)
 {
-    private const int CarryForwardDays = 2;
-
     public async Task<IReadOnlyList<HistoryPoint>> GetHistoryAsync(
         ShoppingList list, DateOnly from, DateOnly to, CancellationToken ct)
     {
-        var prices = await LoadPricesAsync(list, from.AddDays(-CarryForwardDays), to, ct);
+        var prices = await LoadPricesAsync(list, from, to, ct);
         var discounts = await LoadDiscountsAsync(list.OwnerUserId, ct);
         var requirements = list.Requirements.Select(r => new RequirementQuantity(r.Id, r.Quantity)).ToList();
-        return PriceHistoryCalculator.Calculate(requirements, prices, discounts, from, to, CarryForwardDays);
+        return PriceHistoryCalculator.Calculate(requirements, prices, discounts, from, to);
     }
 
     /// <summary>Cheapest current offer per requirement (null entries = nothing available).</summary>
@@ -37,8 +35,9 @@ public sealed class ListPricingQuery(AppDbContext db)
                 select new { o.Id, o.Url, ProductId = p.Id, ProductName = p.Name, ShopId = s.Id, ShopName = s.Name })
             .ToDictionaryAsync(x => x.Id, ct);
 
+        // The latest reading is the one the calculator picked.
         var rawPrices = await db.DailyPrices
-            .Where(d => offerIds.Contains(d.OfferId) && d.Day <= today && d.Day >= today.AddDays(-CarryForwardDays))
+            .Where(d => offerIds.Contains(d.OfferId) && d.Day <= today)
             .GroupBy(d => d.OfferId)
             .Select(g => new { OfferId = g.Key, Price = g.OrderByDescending(d => d.Day).Select(d => d.MinPrice).First() })
             .ToDictionaryAsync(x => x.OfferId, x => x.Price, ct);
@@ -80,14 +79,14 @@ public sealed class ListPricingQuery(AppDbContext db)
             where requirementIds.Contains(m.RequirementId)
                   && s.MarketCode == list.MarketCode
                   && d.Currency == currency
-                  && d.Day >= fromDay && d.Day <= toDay
-            select new { m.RequirementId, OfferId = o.Id, o.ShopId, d.Day, d.MinPrice, d.InStock };
+                  && d.Day.AddDays(o.PriceDays) >= fromDay && d.Day <= toDay
+            select new { m.RequirementId, OfferId = o.Id, o.ShopId, d.Day, d.MinPrice, d.InStock, o.PriceDays };
 
         if (allowed.Count > 0)
             query = query.Where(x => allowed.Contains(x.ShopId));
 
         return (await query.ToListAsync(ct))
-            .Select(x => new OfferDayPrice(x.RequirementId, x.OfferId, x.ShopId, x.Day, x.MinPrice, x.InStock))
+            .Select(x => new OfferDayPrice(x.RequirementId, x.OfferId, x.ShopId, x.Day, x.MinPrice, x.InStock, x.PriceDays))
             .ToList();
     }
 

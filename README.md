@@ -1,5 +1,7 @@
 # ashopper
 
+<!-- dockerhub:github-link -->
+
 Track what a **set of loosely specified things** costs over time, so you know when it's a good moment to buy.
 
 You don't track a product. You track a requirement, like "any 2×16 GB DDR5 kit with CL ≤ 30" or "any AM5 motherboard with Wi-Fi". ashopper finds every product that matches, takes the cheapest in-stock offer each day, and charts the total for the whole list. It works for a PC build, or for furnishing a flat ("any No Frost fridge ≥ 300 l").
@@ -20,10 +22,23 @@ More screens are in [docs/screenshots](docs/screenshots): the lists overview, th
 | API | .NET 10 minimal APIs, EF Core 10, ASP.NET Core Identity, JWT access tokens and rotating refresh tokens |
 | Collector | .NET console app, run on a schedule; pluggable `IPriceSource` per market |
 | UI | React 19 + TypeScript + Vite, Tailwind v4, TanStack Query, React Router, Recharts, i18next (en/pl/uk), lucide icons, typed client generated from OpenAPI |
-| Data | SQL Server locally, Azure SQL Database (free offer) in the cloud |
+| Data | PostgreSQL 17 (Docker) |
 | Hosting | Azure Container Apps (UI nginx app, internal API app, collector and migrate jobs), images on GHCR, Bicep |
 
 See [docs/architecture.md](docs/architecture.md) for the design and how it scales.
+
+## Run from Docker Hub
+
+One image, [`jncchds/ashopper`](https://hub.docker.com/r/jncchds/ashopper), for amd64 and arm64. It serves the UI and the API,
+migrates the database and collects prices; all it needs is PostgreSQL:
+
+```bash
+curl -O https://raw.githubusercontent.com/jncchds/ashopper/main/docker-compose.hub.yml
+printf 'DB_PASSWORD=%s\nJWT_SIGNING_KEY=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -base64 48 | tr -d '\n')" > .env
+docker compose -f docker-compose.hub.yml up -d        # http://localhost:8080
+```
+
+The first price sweep starts right away and takes up to two hours; products show up category by category.
 
 ## Run locally
 
@@ -32,14 +47,15 @@ Prerequisites: .NET 10 SDK, Node 22, Docker.
 **Option A: everything in containers.** Open http://localhost:8080 afterwards.
 
 ```bash
-docker compose --profile app up -d --build                    # sqlserver, migrate, api, ui (+ collector runs once)
-docker compose --profile app run --rm collector collect       # collect again later
+docker compose --profile app up -d --build                    # postgres + the app
+docker compose logs -f app                                    # watch real prices arrive
+DEMO_PRICES=true docker compose --profile app up -d           # optional: adds made-up products with 180 days of history
 ```
 
 **Option B: database in Docker, code from your IDE.** Best for development.
 
 ```bash
-docker compose up -d sqlserver
+docker compose up -d postgres
 dotnet run --project backend/src/Ashopper.Collector -- migrate
 dotnet run --project backend/src/Ashopper.Collector -- collect --backfill-days 180   # fake source: 180 days of history
 dotnet run --project backend/src/Ashopper.Api                                         # http://localhost:5080
@@ -51,7 +67,7 @@ Register any email and password. Emails (confirmation, password reset) are writt
 ## Tests
 
 ```bash
-dotnet test backend/Ashopper.slnx      # unit tests + integration tests (needs Docker: SQL Server via Testcontainers)
+dotnet test backend/Ashopper.slnx      # unit tests + integration tests (needs Docker: PostgreSQL via Testcontainers)
 cd frontend && npm test                # vitest
 ```
 
@@ -74,7 +90,16 @@ dotnet ef migrations add <Name> -p backend/src/Ashopper.Infrastructure -s backen
 
 Migrations are applied by `Ashopper.Collector migrate`: on Azure as a one-off job per deploy, locally by the `migrate` compose service. In Development the API also migrates on startup.
 
+## Releases
+
+On every push to `main`, `docker-publish.yml` runs the tests, pushes the image, and fills in the Docker Hub page from this
+README. The three jobs are independent: failing tests don't hold back the image, so merge only with a green CI. To release a new version, raise `VERSION`. It needs the repository secrets `DOCKERHUB_USERNAME` and
+`DOCKERHUB_TOKEN` (scope "Read, Write, Delete").
+
 ## Deploy to Azure (free tier)
+
+> **Not usable right now.** The app moved to PostgreSQL, while `infra/` still creates an Azure SQL database. See the
+> follow-ups in [docs/plans/04-category-sweep.md](docs/plans/04-category-sweep.md).
 
 The free offers used:
 - **Container Apps:** a free monthly grant (180k vCPU-seconds, 2M requests), and every app scales to zero.
@@ -113,7 +138,11 @@ Both app deploys are manual for now. To deploy on every push to `main`, uncommen
 
 ## Price sources
 
-Only the **fake** source is implemented. It is deterministic, generates realistic waves and sales weeks, and covers PL and UA. Real ones need API access:
+- **Shop category pages (PL):** CPUs, motherboards, RAM, GPUs, SSDs and PSUs from Morele and MediaMarkt once a day, and from
+  x-kom a few pages a day (it blocks faster readers), so an x-kom price can be up to three weeks old. On in Docker Compose, off elsewhere (`Sources:Listings:Enabled`).
+- **Fake:** deterministic, with realistic waves and sales weeks, for PL and UA. For development and demos.
+
+Others need API access:
 
 - **Ceneo (PL):** Partner Program API, only for members of the Ceneo affiliate program. Apply first.
 - **Allegro (PL):** `GET /offers/listing` requires a verified application.

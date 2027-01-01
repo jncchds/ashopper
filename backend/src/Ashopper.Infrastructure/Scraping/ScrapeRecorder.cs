@@ -117,7 +117,7 @@ public sealed class ScrapeRecorder(AppDbContext db, IOptions<ScraperOptions> opt
         if (product is null && page.Ean is { Length: > 0 } ean)
             product = await db.Products.FirstOrDefaultAsync(p => p.CategoryId == tracked.CategoryId && p.Ean == ean, ct);
         if (product is null && page.Mpn is { Length: > 0 } mpn)
-            product = await db.Products.FirstOrDefaultAsync(p => p.CategoryId == tracked.CategoryId && p.Mpn == mpn, ct);
+            product = await db.Products.FirstOrDefaultAsync(p => p.CategoryId == tracked.CategoryId && p.Mpn != null && p.Mpn.ToLower() == mpn.ToLower(), ct);
 
         if (product is null)
         {

@@ -9,7 +9,7 @@ namespace Ashopper.Infrastructure.Collecting;
 /// <summary>
 /// Keeps <see cref="RequirementMatch"/> in sync: after a requirement changes, and after the catalog changes.
 /// Matching runs in C# over a category's products, which is fine for thousands of products per category;
-/// past that, translate constraints to SQL (OPENJSON) or a search index.
+/// past that, translate constraints to SQL (jsonb operators) or a search index.
 /// </summary>
 public sealed class MatchRebuilder(AppDbContext db)
 {

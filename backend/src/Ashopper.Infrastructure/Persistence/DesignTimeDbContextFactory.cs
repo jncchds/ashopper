@@ -12,7 +12,7 @@ public sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<App
     public AppDbContext CreateDbContext(string[] args)
     {
         var connectionString = Environment.GetEnvironmentVariable("ASHOPPER_SQL")
-            ?? "Server=localhost,1433;Database=ashopper;User Id=sa;Password=Ashopper_dev_123!;TrustServerCertificate=True";
-        return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connectionString).Options);
+            ?? "Host=localhost;Port=5432;Database=ashopper;Username=ashopper;Password=ashopper_dev";
+        return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
     }
 }

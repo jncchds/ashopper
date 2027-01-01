@@ -1,0 +1,43 @@
+# Runs the published image from Docker Hub; no source code needed.
+#
+#   printf 'DB_PASSWORD=%s\nJWT_SIGNING_KEY=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -base64 48 | tr -d '\n')" > .env
+#   docker compose -f docker-compose.hub.yml up -d      # then open http://localhost:8080
+#
+# Optional in .env: PORT, ASHOPPER_VERSION, PUBLIC_URL (used in emailed links), SCRAPER_USER_AGENT (name a way to reach
+# you). Behind an https reverse proxy also set COOKIE_SECURE=true and BEHIND_PROXY=true.
+
+name: ashopper-hub
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ashopper
+      POSTGRES_USER: ashopper
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ashopper", "-d", "ashopper"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  app:
+    image: jncchds/ashopper:${ASHOPPER_VERSION:-latest}
+    environment:
+      ConnectionStrings__Sql: "Host=postgres;Database=ashopper;Username=ashopper;Password=${DB_PASSWORD}"
+      Auth__PublicUrl: ${PUBLIC_URL:-http://localhost:8080}
+      Auth__Jwt__RefreshCookieSecure: ${COOKIE_SECURE:-false}
+      Auth__Jwt__ActiveKeyId: main
+      Auth__Jwt__SigningKeys__0__Id: main
+      Auth__Jwt__SigningKeys__0__Key: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      Http__BehindProxy: ${BEHIND_PROXY:-false}
+      Scraper__UserAgent: ${SCRAPER_USER_AGENT:-AshopperBot/0.1 (personal price tracker; self-hosted)}
+    ports: ["${PORT:-8080}:8080"]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+
+volumes:
+  pgdata:

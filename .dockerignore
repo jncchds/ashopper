@@ -1,0 +1,11 @@
+# Only what the root Dockerfile copies.
+*
+!backend
+!frontend
+backend/tests
+**/bin
+**/obj
+**/node_modules
+**/dist
+**/.vite
+**/appsettings.Development.json

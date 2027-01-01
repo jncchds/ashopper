@@ -12,17 +12,17 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
-using Testcontainers.MsSql;
+using Testcontainers.PostgreSql;
 
 namespace Ashopper.Tests.Integration;
 
 /// <summary>
-/// Real API + real SQL Server (Testcontainers), seeded with 30 days of fake prices.
+/// Real API + real PostgreSQL (Testcontainers), seeded with 30 days of fake prices.
 /// One database for the whole test collection; each test registers its own users.
 /// </summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly MsSqlContainer _sql = new MsSqlBuilder("mcr.microsoft.com/mssql/server:2025-latest").Build();
+    private readonly PostgreSqlContainer _sql = new PostgreSqlBuilder("postgres:17-alpine").Build();
 
     /// <summary>The API's clock; tests move it to cross time windows (e.g. refresh-token reuse detection).</summary>
     public FakeTimeProvider Time { get; } = new(DateTimeOffset.UtcNow);

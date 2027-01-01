@@ -8,6 +8,7 @@ using Ashopper.Infrastructure.Scraping;
 using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Ashopper.Infrastructure.Sources.Listings;
 using Microsoft.EntityFrameworkCore;
 
 namespace Ashopper.Infrastructure.Persistence;
@@ -33,6 +34,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<TrackedUrl> TrackedUrls => Set<TrackedUrl>();
     public DbSet<TrackedUrlSubscription> TrackedUrlSubscriptions => Set<TrackedUrlSubscription>();
     public DbSet<ScrapeHost> ScrapeHosts => Set<ScrapeHost>();
+    public DbSet<ListingProgress> ListingProgress => Set<ListingProgress>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -95,6 +97,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.Property(x => x.SourceKey).HasMaxLength(32);
             e.Property(x => x.ExternalId).HasMaxLength(200);
             e.Property(x => x.Url).HasMaxLength(2048);
+            e.Property(x => x.Seller).HasMaxLength(200);
+            e.Property(x => x.PriceDays).HasDefaultValue(Offer.DefaultPriceDays);
             e.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<Shop>().WithMany().HasForeignKey(x => x.ShopId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -138,7 +142,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasKey(x => new { x.RequirementId, x.ProductId });
             e.HasIndex(x => x.ProductId);
             e.HasOne<Requirement>().WithMany().HasForeignKey(x => x.RequirementId).OnDelete(DeleteBehavior.Cascade);
-            // No cascade from Product: SQL Server rejects multiple cascade paths. Products are never hard-deleted.
+            // No cascade from Product: products are never hard-deleted.
             e.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.NoAction);
         });
 
@@ -189,6 +193,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             e.HasIndex(x => x.TrackedUrlId);
             e.HasOne<AppUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<TrackedUrl>().WithMany().HasForeignKey(x => x.TrackedUrlId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<ListingProgress>(e =>
+        {
+            e.HasKey(x => x.SourceKey);
+            e.Property(x => x.SourceKey).HasMaxLength(32);
+            e.Property(x => x.CategorySlug).HasMaxLength(64);
         });
 
         b.Entity<ScrapeHost>(e =>

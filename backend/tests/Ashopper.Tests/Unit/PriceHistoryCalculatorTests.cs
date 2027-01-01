@@ -57,7 +57,7 @@ public class PriceHistoryCalculatorTests
     public void Carries_last_reading_forward_for_a_limited_number_of_days()
     {
         var points = PriceHistoryCalculator.Calculate(
-            [new(Ram, 1)], [P(Ram, OfferA, ShopA, D1, 100)], NoDiscounts, D1, D3, carryForwardDays: 1);
+            [new(Ram, 1)], [P(Ram, OfferA, ShopA, D1, 100) with { PriceDays = 1 }], NoDiscounts, D1, D3);
 
         Assert.Equal([true, true, false], points.Select(p => p.Complete));
         Assert.Equal(100, points[1].Total);

@@ -22,5 +22,6 @@ public sealed class RefreshToken
     public DateTimeOffset ExpiresAt { get; init; }
     public DateTimeOffset? RevokedAt { get; set; }
     public Guid? ReplacedById { get; set; }
-    public byte[] RowVersion { get; set; } = [];
+    /// <summary>PostgreSQL's xmin system column: changes with every update.</summary>
+    public uint RowVersion { get; set; }
 }

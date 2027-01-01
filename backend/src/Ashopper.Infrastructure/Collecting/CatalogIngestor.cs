@@ -17,9 +17,44 @@ public sealed class CatalogIngestor(
     TimeProvider time,
     ILogger<CatalogIngestor> logger)
 {
+    /// <summary>
+    /// Sources run in parallel, but the catalog is merged by one of them at a time: two shops adding the same new product
+    /// at once would otherwise create it twice.
+    /// </summary>
+    private static readonly SemaphoreSlim MergeGate = new(1, 1);
+
     public async Task<WorkItemResult> IngestAsync(CollectorWorkItem item, CancellationToken ct)
     {
         var source = sources.Single(s => s.Key == item.SourceKey);
+
+        // Discovery may take minutes (polite spacing between pages), so it finishes before the catalog is loaded.
+        var discovered = new List<SourceProduct>();
+        DiscoveryIncompleteException? incomplete = null;
+        try
+        {
+            await foreach (var sp in source.DiscoverAsync(item.MarketCode, item.CategorySlug, ct))
+                discovered.Add(sp);
+        }
+        catch (DiscoveryIncompleteException ex)
+        {
+            incomplete = ex;
+            logger.LogWarning("{Source}/{Market}/{Category} is incomplete: {Reason}", source.Key, item.MarketCode, item.CategorySlug, ex.Message);
+        }
+
+        await MergeGate.WaitAsync(ct);
+        try
+        {
+            return await MergeAsync(item, source, discovered, incomplete, ct);
+        }
+        finally
+        {
+            MergeGate.Release();
+        }
+    }
+
+    private async Task<WorkItemResult> MergeAsync(
+        CollectorWorkItem item, IPriceSource source, List<SourceProduct> discovered, DiscoveryIncompleteException? incomplete, CancellationToken ct)
+    {
         var category = await db.Categories.SingleAsync(c => c.Slug == item.CategorySlug, ct);
         var now = time.GetUtcNow();
         var today = DateOnly.FromDateTime(now.UtcDateTime);
@@ -30,11 +65,20 @@ public sealed class CatalogIngestor(
             .ToDictionaryAsync(r => r.ExternalId, ct);
         var products = await db.Products.Where(p => p.CategoryId == category.Id).ToListAsync(ct);
         var productsById = products.ToDictionary(p => p.Id);
+        // Products this source listed before that now live in another category keep their identity.
+        var elsewhere = discovered
+            .Select(sp => refs.TryGetValue(sp.ExternalId, out var r) ? r.ProductId : Guid.Empty)
+            .Where(id => id != Guid.Empty && !productsById.ContainsKey(id))
+            .ToHashSet();
+        foreach (var p in await db.Products.Where(p => elsewhere.Contains(p.Id)).ToListAsync(ct))
+            productsById[p.Id] = p;
         var shops = await db.Shops.Where(s => s.MarketCode == item.MarketCode).ToDictionaryAsync(s => s.Domain, ct);
         var shopIds = shops.Values.Select(s => s.Id).ToList();
         var productIds = products.Select(p => p.Id).ToList();
+        var discoveredOfferIds = discovered.SelectMany(sp => sp.Offers).Select(o => o.ExternalId).ToHashSet();
         var offers = await db.Offers
-            .Where(o => o.SourceKey == source.Key && productIds.Contains(o.ProductId) && shopIds.Contains(o.ShopId))
+            .Where(o => o.SourceKey == source.Key
+                && ((productIds.Contains(o.ProductId) && shopIds.Contains(o.ShopId)) || discoveredOfferIds.Contains(o.ExternalId)))
             .ToDictionaryAsync(o => o.ExternalId, ct);
         var offerIds = offers.Values.Select(o => o.Id).ToList();
         var todaysPrices = await db.DailyPrices
@@ -45,7 +89,7 @@ public sealed class CatalogIngestor(
         var newOffers = new List<Offer>();
         int productCount = 0, observationCount = 0;
 
-        await foreach (var sp in source.DiscoverAsync(item.MarketCode, item.CategorySlug, ct))
+        foreach (var sp in discovered)
         {
             productCount++;
             var product = FindOrCreateProduct(sp, category, refs, products, productsById, source.Key);
@@ -63,9 +107,11 @@ public sealed class CatalogIngestor(
                     newOffers.Add(offer);
                 }
                 offer.Url = so.Url;
+                offer.Seller = so.Seller is { Length: > 200 } longName ? longName[..200] : so.Seller;
                 offer.ProductId = product.Id;
                 offer.IsActive = true;
                 offer.LastSeenAt = now;
+                offer.PriceDays = so.PriceDays;
 
                 db.PriceObservations.Add(new PriceObservation
                 {
@@ -87,8 +133,12 @@ public sealed class CatalogIngestor(
         }
 
         // Offers the source no longer reports are kept (history matters) but marked inactive.
-        foreach (var gone in offers.Values.Where(o => o.IsActive && !seenOffers.Contains(o.ExternalId)))
-            gone.IsActive = false;
+        // After an incomplete discovery we can't tell which ones those are.
+        if (incomplete is null)
+        {
+            foreach (var gone in offers.Values.Where(o => o.IsActive && !seenOffers.Contains(o.ExternalId)))
+                gone.IsActive = false;
+        }
 
         await db.SaveChangesAsync(ct);
 
@@ -99,7 +149,7 @@ public sealed class CatalogIngestor(
             "{Source}/{Market}/{Category}: {Products} products, {Offers} offers ({New} new), {Observations} observations",
             source.Key, item.MarketCode, item.CategorySlug, productCount, seenOffers.Count, newOffers.Count, observationCount);
 
-        return new WorkItemResult(productCount, seenOffers.Count, observationCount);
+        return new WorkItemResult(productCount, seenOffers.Count, observationCount, incomplete is { IsFailure: true } ? incomplete.Message : null);
     }
 
     private Product FindOrCreateProduct(
@@ -112,9 +162,17 @@ public sealed class CatalogIngestor(
 
         // Same product seen through another source: merge by strong ids first, then by name.
         product ??= sp.Ean is { Length: > 0 } ean ? products.FirstOrDefault(p => p.Ean == ean) : null;
-        product ??= sp.Mpn is { Length: > 0 } mpn ? products.FirstOrDefault(p => string.Equals(p.Mpn, mpn, StringComparison.OrdinalIgnoreCase)) : null;
-        product ??= products.FirstOrDefault(p =>
-            Normalize(p.Brand) == Normalize(sp.Brand) && Normalize(p.Model) == Normalize(sp.Model));
+        product ??= sp.Mpn is { Length: > 0 } mpn ? products.FirstOrDefault(p => p.Mpn is not null && Normalize(p.Mpn) == Normalize(mpn)) : null;
+        if (product is null)
+        {
+            // Same name but a different EAN or MPN is another variant; several candidates are ambiguous. Keep both apart.
+            var sameName = products
+                .Where(p => Normalize(p.Brand) == Normalize(sp.Brand) && Normalize(p.Model) == Normalize(sp.Model)
+                    && !Differ(p.Ean, sp.Ean) && !Differ(p.Mpn, sp.Mpn))
+                .Take(2)
+                .ToList();
+            product = sameName.Count == 1 ? sameName[0] : null;
+        }
 
         if (product is null)
         {
@@ -180,6 +238,9 @@ public sealed class CatalogIngestor(
         await db.SaveChangesAsync(ct);
         return count;
     }
+
+    private static bool Differ(string? a, string? b) =>
+        !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) && Normalize(a) != Normalize(b);
 
     private static string Normalize(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
 }

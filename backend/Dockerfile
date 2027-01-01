@@ -1,7 +1,8 @@
 # Two images from one build:
 #   docker build --target api .        → ASP.NET API (port 8080)
 #   docker build --target collector .  → run-once collector ("collect" / "migrate")
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# Built on the host architecture: the output is portable IL, so arm64 images need no emulated build.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
 # Restore first, from project files only, so the layer is cached until dependencies change.
@@ -16,7 +17,7 @@ COPY src/ src/
 RUN dotnet publish src/Ashopper.Api -c Release -o /out/api --no-restore -p:OpenApiGenerateDocuments=false \
  && dotnet publish src/Ashopper.Collector -c Release -o /out/collector --no-restore
 
-# "chiseled-extra": distroless Ubuntu with ICU/tzdata (SqlClient needs globalization), runs as non-root.
+# "chiseled-extra": distroless Ubuntu with ICU/tzdata (Npgsql and money formats need globalization), runs as non-root.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra AS api
 WORKDIR /app
 COPY --from=build /out/api .

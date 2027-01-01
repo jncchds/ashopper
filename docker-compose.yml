@@ -1,86 +1,52 @@
-# Local environment.
-#   docker compose up -d sqlserver            # just the database, run API/UI from your IDE
+# Local environment (PostgreSQL + real prices from shops' category pages).
+#   docker compose up -d postgres             # just the database, run API/UI from your IDE
 #   docker compose --profile app up --build   # everything in containers, open http://localhost:8080
 #
-# The "scraper" service checks tracked product links (Tracked links page) every minute; it obeys robots.txt and
-# spaces requests per store. Ports can be moved to run a second stack: UI_PORT=8090 SQL_PORT=14330.
+# One container serves the UI and API, and collects prices: PC-component categories of x-kom, Morele and MediaMarkt once a
+# day (the first sweep starts right away and takes up to two hours, categories show up as they finish), and links added on
+# the Tracked links page. It obeys robots.txt and keeps one request budget per shop.
+# Ports can be moved to run a second stack: UI_PORT=8090 DB_PORT=5433.
 #
-# Dev-only secrets below (SA password, JWT key). Production values come from Container Apps secrets.
+# Dev-only secrets below (database password, JWT key).
 
 name: ashopper
 
-x-sql: &sql "Server=sqlserver,1433;Database=ashopper;User Id=sa;Password=Ashopper_dev_123!;TrustServerCertificate=True"
-
 services:
-  sqlserver:
-    image: mcr.microsoft.com/mssql/server:2025-latest
+  postgres:
+    image: postgres:17-alpine
     environment:
-      ACCEPT_EULA: "Y"
-      MSSQL_SA_PASSWORD: "Ashopper_dev_123!"
-      MSSQL_PID: Developer
-    ports: ["${SQL_PORT:-1433}:1433"]
-    volumes: [sqldata:/var/opt/mssql]
+      POSTGRES_DB: ashopper
+      POSTGRES_USER: ashopper
+      POSTGRES_PASSWORD: ashopper_dev
+    ports: ["127.0.0.1:${DB_PORT:-5432}:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
-      interval: 5s
-      timeout: 5s
+      # -h: the temporary server of the first start listens on the socket only, so this waits for the real one.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ashopper", "-d", "ashopper"]
+      interval: 3s
+      timeout: 3s
       retries: 30
-      start_period: 10s
 
-  migrate:
+  app:
     profiles: [app]
-    build: { context: backend, target: collector }
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-collector
-    command: ["migrate"]
+    build: .
+    image: jncchds/ashopper:dev
     environment:
-      ConnectionStrings__Sql: *sql
-    depends_on:
-      sqlserver: { condition: service_healthy }
-
-  collector:
-    profiles: [app]
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-collector
-    command: ["collect", "--backfill-days", "180"]
-    environment:
-      ConnectionStrings__Sql: *sql
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-
-  scraper:
-    profiles: [app]
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-collector
-    command: ["scrape", "--watch", "--interval", "60"]
-    environment:
-      ConnectionStrings__Sql: *sql
-      # Name a way to reach you; shops see this in their logs.
-      Scraper__UserAgent: ${SCRAPER_USER_AGENT:-AshopperBot/0.1 (personal price tracker; local dev)}
-    restart: unless-stopped
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-
-  api:
-    profiles: [app]
-    build: { context: backend, target: api }
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-api
-    environment:
-      ConnectionStrings__Sql: *sql
+      ConnectionStrings__Sql: "Host=postgres;Database=ashopper;Username=ashopper;Password=ashopper_dev"
       Auth__PublicUrl: http://localhost:8080
       Auth__Jwt__RefreshCookieSecure: "false"
       Auth__Jwt__ActiveKeyId: dev
       Auth__Jwt__SigningKeys__0__Id: dev
       Auth__Jwt__SigningKeys__0__Key: ZGV2LW9ubHktc2lnbmluZy1rZXktZG8tbm90LXVzZS1pbi1wcm9kdWN0aW9uIQ==
-    # No published port: like on Azure, the API is only reachable through the UI's proxy.
-    depends_on:
-      migrate: { condition: service_completed_successfully }
-
-  ui:
-    profiles: [app]
-    build: { context: frontend }
-    image: ${COMPOSE_PROJECT_NAME:-ashopper}-ui
-    environment:
-      API_UPSTREAM: http://api:8080
+      # Name a way to reach you; shops see this in their logs.
+      Scraper__UserAgent: ${SCRAPER_USER_AGENT:-AshopperBot/0.1 (personal price tracker; local dev)}
+      # DEMO_PRICES=true adds made-up products with 180 days of history.
+      Sources__Fake__Enabled: ${DEMO_PRICES:-false}
+      Workers__BackfillDays: 180
     ports: ["${UI_PORT:-8080}:8080"]
-    depends_on: [api]
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
 
 volumes:
-  sqldata:
+  pgdata:

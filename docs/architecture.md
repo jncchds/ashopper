@@ -6,9 +6,19 @@ Browser ──> ui  (Container App, public ingress, nginx: static SPA + reverse 
               ├─ /*                       index.html, no-cache (SPA routes)
               └─ /api/*, /auth/*  ──>  api (Container App, INTERNAL ingress, 0..N replicas)
                                           │ EF Core
-collector (Container Apps Job, cron) ─────┴──> Azure SQL Database (free offer, auto-pause)
+collector (Container Apps Job, cron) ─────┴──> PostgreSQL
 migrate   (Container Apps Job, per deploy) ┘
 ```
+
+> **Database:** PostgreSQL (Docker) since plan 04. The Azure parts of this document and `infra/` still describe Azure SQL
+> and can't be deployed until a PostgreSQL host is chosen.
+
+## One container or several
+
+- **All-in-one (Docker, Docker Hub):** the root `Dockerfile`. The API serves the UI from `wwwroot` (`SpaHosting`), migrates
+  on start, and runs the collector and the link scraper as background services (`Workers:Enabled`). Run one instance.
+  It ignores `X-Forwarded-*` unless `Http:BehindProxy` is set.
+- **Separate images (the diagram above, Azure):** `backend/Dockerfile` and `frontend/Dockerfile`, with nginx in front.
 
 ## Projects
 
@@ -46,6 +56,23 @@ The UI formats money with the list's currency and the user's language.
 2. Register it in `DependencyInjection.AddAshopperCollector` behind `Sources:<Name>:Enabled`. Use `AddHttpClient(...).AddStandardResilienceHandler()` for retries, timeouts and circuit breaking.
 3. Put credentials in configuration: env vars locally, Container Apps secrets on Azure.
 4. Optionally implement `IHistoricalPriceSource` if the source can return past prices. New offers are then backfilled with `--backfill-days`.
+
+## Category sweep
+
+`Infrastructure/Sources/Listings` reads PC-component category pages of x-kom, Morele and MediaMarkt, so products and prices
+arrive without pasted links. Reasoning and limits are in `docs/plans/04-category-sweep.md`.
+
+- `ListingStore`: one shop's category list, page URLs and page parser. `ListingSpecs`: Polish spec names and titles →
+  attribute keys. `ListingPriceSource`: paging, through `PoliteFetcher` only.
+- **Running:** `Ashopper.Collector collect --every-hours 24` with `Sources:Listings:Enabled=true` (or `Workers:Enabled`
+  in the API, as the Docker image does). The pause is counted from the end of the last finished `CollectorRun`, so a
+  restart doesn't sweep again early and a 24 h block is over by then. Categories not seen for longest go first.
+  `Sources:Listings:Categories` and `MaxPagesPerCategory` narrow it; `Scraper:Stores:<key>:Enabled=false` turns a shop off.
+- **A shop that pushes back** gets a `ListingStore.Pace` (x-kom: 6 pages a day, 3 minutes apart). `ListingProgress` keeps
+  its place and daily budget in the database, and the half-read category goes first in the next run. Its offers carry a
+  longer `Offer.PriceDays`: how long a reading counts as the current price (2 days for everything else).
+- **When a shop changes its layout** the log says "No products found on …"; save the new page, trim it into
+  `tests/.../Fixtures/listing-*.html` and fix the parser.
 
 ## Polite scraper (tracked links)
 
@@ -105,7 +132,7 @@ Today everything fits the free tier. When it doesn't, scale in this order:
 
 1. **API:** already stateless; Container Apps adds replicas on HTTP concurrency. The output cache is per replica; add Redis only if hit rates matter.
 2. **Collector:** work is already split into `CollectorWorkItem`s (source × market × category) behind `IWorkDispatcher`. Swap `InProcessWorkDispatcher` for a queue-backed one (Azure Storage Queue) and run the job with parallel replicas. Each item uses its own DbContext.
-3. **Matching:** done in C# over one category's products. Fine up to tens of thousands per category. Beyond that, translate constraints to SQL `OPENJSON` predicates or move products into a search index such as Azure AI Search, which has a free tier.
+3. **Matching:** done in C# over one category's products. Fine up to tens of thousands per category. Beyond that, translate constraints to `jsonb` predicates or move products into a search index such as Azure AI Search, which has a free tier.
 4. **History queries:** they read `DailyPrice × matches`. If that gets heavy, precompute a per-requirement daily minimum table in the collector.
 5. **Data growth:** `PriceObservation` is append-only. Prune or archive it after N months; `DailyPrice` is enough for charts.
 

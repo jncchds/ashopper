@@ -71,6 +71,36 @@ public class IngestTests(ApiFactory api)
         Assert.Equal(1, await Query(db => db.Offers.CountAsync(o => o.SourceKey == "ingest-c" && o.IsActive)));
     }
 
+    private sealed class RecordingDispatcher : IWorkDispatcher
+    {
+        public List<string> Categories { get; } = [];
+        public Task<WorkItemResult> DispatchAsync(CollectorWorkItem item, CancellationToken ct)
+        {
+            Categories.Add(item.CategorySlug);
+            return Task.FromResult(new WorkItemResult(0, 0, 0));
+        }
+    }
+
+    [Fact]
+    public async Task Next_run_starts_with_the_category_missed_last_time_and_is_due_after_the_last_one_ended()
+    {
+        // pc-ram was read, pc-ssd wasn't (say, the shop blocked us in between).
+        var source = new StubSource("ingest-e", [Product("e1", "Kolejny", "Item", "KO-0001", 100)]);
+        await Ingest(source, "pc-ram");
+
+        await using var scope = api.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var dispatcher = new RecordingDispatcher();
+        var collector = new CollectorService(db, [source], dispatcher, scope.ServiceProvider.GetRequiredService<MatchRebuilder>(), api.Time, NullLogger<CollectorService>.Instance);
+
+        Assert.True(await collector.NextDueAsync(new CollectorOptions(), TimeSpan.FromHours(24), CancellationToken.None) <= api.Time.GetUtcNow());
+        var run = await collector.RunAsync(new CollectorOptions(), CancellationToken.None);
+        Assert.Equal(["pc-ssd", "pc-ram"], dispatcher.Categories);
+
+        var due = await collector.NextDueAsync(new CollectorOptions(), TimeSpan.FromHours(24), CancellationToken.None);
+        Assert.Equal(run.FinishedAt!.Value.AddHours(24), due, TimeSpan.FromMilliseconds(1));
+    }
+
     [Fact]
     public async Task Product_listed_in_a_second_category_keeps_its_offer()
     {

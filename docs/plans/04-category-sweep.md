@@ -34,7 +34,13 @@ The shops' terms of service were not reviewed.
 - **Marketplace sellers** are stored in `Offer.Seller`. The shop is still the site where you'd buy.
 - **PostgreSQL replaces SQL Server** with one new initial migration. There is no data migration from an old local database.
 
+## First live run (2027-01-01)
+x-kom answered with a bot challenge (403) after 11 category pages at the 20-30 s pace (after about 8 manual probe pages the
+same day), so its host is backed off for 24 h, which also pauses tracked x-kom links. Nothing tries to get past that.
+Because of it, the next run starts with the categories missed last time, and the 24 h pause counts from the end of a run.
+
 ## Follow-ups
+- x-kom: decide between a slower pace with fewer pages per day, tracked links only, or asking for a feed.
 - Azure: `infra/` still creates an Azure SQL database, which the app can no longer use. Pick a PostgreSQL host or bring
   SQL Server back as a second provider before deploying.
 - Show `Offer.Seller` in the UI.

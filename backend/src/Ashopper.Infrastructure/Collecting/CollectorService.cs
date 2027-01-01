@@ -17,11 +17,14 @@ public sealed class CollectorService(
     TimeProvider time,
     ILogger<CollectorService> logger)
 {
-    /// <summary>When the next run is due if these sources run every <paramref name="interval"/>; survives restarts.</summary>
+    /// <summary>
+    /// When the next run is due if these sources rest for <paramref name="interval"/> between runs; survives restarts.
+    /// Counted from the end of the last run, so a shop that blocked us for that long during it is free again.
+    /// </summary>
     public async Task<DateTimeOffset> NextDueAsync(CollectorOptions options, TimeSpan interval, CancellationToken ct)
     {
         var key = SourcesKey(Select(options));
-        var last = await db.CollectorRuns.Where(r => r.Sources == key && r.FinishedAt != null).MaxAsync(r => (DateTimeOffset?)r.StartedAt, ct);
+        var last = await db.CollectorRuns.Where(r => r.Sources == key && r.FinishedAt != null).MaxAsync(r => r.FinishedAt, ct);
         return last is { } at ? at + interval : time.GetUtcNow();
     }
 
@@ -44,9 +47,20 @@ public sealed class CollectorService(
         var markets = await db.Markets.Select(m => m.Code).ToListAsync(ct);
         var categories = await db.Categories.Select(c => c.Slug).ToListAsync(ct);
 
+        // Longest-unseen categories first: when a shop cuts a run short, the next run starts with what was missed.
+        var lastSeen = (await (
+                    from o in db.Offers
+                    join p in db.Products on o.ProductId equals p.Id
+                    join c in db.Categories on p.CategoryId equals c.Id
+                    group o.LastSeenAt by new { o.SourceKey, c.Slug } into g
+                    select new { g.Key.SourceKey, g.Key.Slug, At = g.Max() })
+                .ToListAsync(ct))
+            .ToDictionary(x => (x.SourceKey, x.Slug), x => x.At);
+
         var work = selected
             .SelectMany(s => s.Markets.Intersect(markets).SelectMany(m => s.CategorySlugs.Intersect(categories)
                 .Select(c => new CollectorWorkItem(s.Key, m, c, options.BackfillDays))))
+            .OrderBy(w => lastSeen.GetValueOrDefault((w.SourceKey, w.CategorySlug), DateTimeOffset.MinValue))
             .ToList();
 
         // Sources run side by side (shops read politely spend most of the time waiting); one source's items stay in order.

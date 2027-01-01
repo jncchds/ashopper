@@ -12,7 +12,8 @@ public sealed record ListingItem(
     string Id, string Brand, string Name, string Url, decimal Price, bool InStock,
     string? Mpn, string? Ean, string? Kind, string? Seller, IReadOnlyDictionary<string, string> Features);
 
-public sealed record ListingPage(IReadOnlyList<ListingItem> Items, int PageCount);
+/// <param name="LastPage">The last page the shop really serves, when that is less than <paramref name="PageCount"/>.</param>
+public sealed record ListingPage(IReadOnlyList<ListingItem> Items, int PageCount, int? LastPage = null);
 
 /// <summary>
 /// What is specific to one shop's category pages: their URLs and how to read them. To add a shop: check its robots.txt
@@ -280,8 +281,14 @@ public sealed partial class MediaMarktListing : ListingStore
                     Seller: offer.TryGetProperty("marketplaceSeller", out var seller) ? Str(seller, "sellerName") : null, features));
             }
         }
-        return new ListingPage(items, FirstInt(html, PageCount(), 1));
+        // Past maxPage the shop answers with page 1 again, whatever pageCount says.
+        return new ListingPage(items, FirstInt(html, PageCount(), 1), MaxPage().Match(html) is { Success: true } max ? int.Parse(max.Groups[1].Value) : null);
     }
+
+    [GeneratedRegex("""
+        "maxPage":(\d{1,4})\b
+        """)]
+    private static partial Regex MaxPage();
 
     [GeneratedRegex("""
         "apolloState":(\{)

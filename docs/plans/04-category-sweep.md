@@ -23,7 +23,7 @@ The shops' terms of service were not reviewed.
   identity, robots.txt, ≥ 20 s + jitter per host shared with the link scraper, no retries, no way around challenges.
 - **One `IPriceSource` per shop** (`x-kom-listing`, `morele-listing`, `mediamarkt-listing`), off by default
   (`Sources:Listings:Enabled`) and on in Docker Compose, once every 24 h. At the time of writing that is about
-  470 pages a day over the three shops; MediaMarkt, with 12 products per page, takes longest (about 1.5 h).
+  410 pages a day over the three shops, up to 1.5 h for the slowest.
 - **Sources run in parallel, merging doesn't.** Discovery waits most of the time; catalog merging takes a lock so two
   shops can't create the same product twice.
 - **Incomplete sweeps are normal.** A block or error ends the category with `DiscoveryIncompleteException`: prices read
@@ -43,7 +43,11 @@ x-kom answered with a bot challenge (403) after 11 category pages at the 20-30 s
 same day), so its host is backed off for 24 h, which also pauses tracked x-kom links. Nothing tries to get past that.
 Because of it, the next run starts with the categories missed last time, and the 24 h pause counts from the end of a run.
 
+MediaMarkt serves at most 30 pages (360 products) per category and then repeats page 1, whatever its page count says. The
+sweep stops there, so about half of its RAM and a part of its motherboards, PSUs and SSDs are not covered.
+
 ## Follow-ups
+- MediaMarkt: add sub-categories, if it has them, to get past 30 pages.
 - x-kom: decide between a slower pace with fewer pages per day, tracked links only, or asking for a feed.
 - Azure: `infra/` still creates an Azure SQL database, which the app can no longer use. Pick a PostgreSQL host or bring
   SQL Server back as a second provider before deploying.

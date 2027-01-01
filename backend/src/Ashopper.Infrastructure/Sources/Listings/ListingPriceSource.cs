@@ -40,9 +40,9 @@ public sealed partial class ListingPriceSource(
     {
         var seen = new HashSet<string>();
         string? problem = null;
-        int pageCount = 1, errorsInARow = 0;
+        int pageCount = 1, lastPage = 1, errorsInARow = 0;
 
-        for (var page = 1; page <= Math.Min(pageCount, options.Value.MaxPagesPerCategory); page++)
+        for (var page = 1; page <= lastPage; page++)
         {
             var url = store.PageUrl(categorySlug, page);
             var fetch = await fetcher.FetchAsync(url, ct);
@@ -72,6 +72,12 @@ public sealed partial class ListingPriceSource(
 
             errorsInARow = 0;
             pageCount = listing.PageCount;
+            lastPage = Math.Min(Math.Min(pageCount, listing.LastPage ?? pageCount), options.Value.MaxPagesPerCategory);
+            if (listing.Items.All(i => seen.Contains(i.Id)))
+            {
+                lastPage = page - 1; // the shop repeats itself instead of serving more pages
+                break;
+            }
             var kept = 0;
             foreach (var item in listing.Items)
             {
@@ -87,8 +93,8 @@ public sealed partial class ListingPriceSource(
 
         if (problem is not null)
             throw new DiscoveryIncompleteException(problem);
-        if (pageCount > options.Value.MaxPagesPerCategory)
-            throw new DiscoveryIncompleteException($"Read {options.Value.MaxPagesPerCategory} of {pageCount} pages (Sources:Listings:MaxPagesPerCategory).", isFailure: false);
+        if (lastPage < pageCount)
+            throw new DiscoveryIncompleteException($"Read {lastPage} of {pageCount} pages: limited by the shop or by Sources:Listings:MaxPagesPerCategory.", isFailure: false);
     }
 
     private ListingPage? TryParse(string html, string categorySlug, Uri url)

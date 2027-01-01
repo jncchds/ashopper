@@ -55,7 +55,7 @@ public class ListingTests
     {
         var page = Parse(new MediaMarktListing(), "listing-mediamarkt-psu.html", "pc-psu");
 
-        Assert.Equal(46, page.PageCount);
+        Assert.Equal((46, 30), (page.PageCount, page.LastPage));
         Assert.Equal(2, page.Items.Count);
         Assert.All(page.Items, i => Assert.True(i.Ean is { Length: >= 12 } && i.InStock && i.Price > 0));
         Assert.Contains(page.Items, i => i.Seller is not null);
@@ -149,12 +149,24 @@ public class ListingTests
     private static readonly string MorelePage = StructuredDataTests.Fixture("listing-morele-gpu.html");
 
     [Fact]
-    public async Task Sweep_stops_at_the_page_limit_and_lists_each_product_once()
+    public async Task Sweep_stops_at_the_page_limit()
     {
-        var shop = new Shop(_ => (HttpStatusCode.OK, MorelePage));
+        // Every page lists other products.
+        var shop = new Shop(u => (HttpStatusCode.OK, MorelePage.Replace("14691409", "9" + Math.Abs(u.AbsolutePath.GetHashCode()))));
         var (products, incomplete) = await Sweep(shop);
 
         Assert.Equal(3, shop.Pages.Count);
+        Assert.Equal(2 + 3, products.Count); // two are on every page, listed once
+        Assert.False(incomplete!.IsFailure);
+    }
+
+    [Fact]
+    public async Task Sweep_stops_when_the_shop_repeats_a_page()
+    {
+        var shop = new Shop(_ => (HttpStatusCode.OK, MorelePage));
+        var (products, incomplete) = await Sweep(shop, maxPages: 17);
+
+        Assert.Equal(2, shop.Pages.Count);
         Assert.Equal(3, products.Count);
         Assert.False(incomplete!.IsFailure);
     }
